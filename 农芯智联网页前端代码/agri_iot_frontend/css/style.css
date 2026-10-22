@@ -1,0 +1,456 @@
+:root {
+    --bg-top: #eef4e5;
+    --bg-bottom: #d7e6cf;
+    --panel: rgba(255, 252, 246, 0.9);
+    --border: rgba(42, 78, 50, 0.12);
+    --text-main: #1f3025;
+    --text-soft: #5d6f60;
+    --accent: #2f6a43;
+    --accent-dark: #1f4f31;
+    --accent-warm: #c78629;
+    --danger: #b95347;
+    --shadow: 0 18px 42px rgba(44, 66, 46, 0.12);
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--text-main);
+    font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    background:
+        radial-gradient(circle at top left, rgba(255, 255, 255, 0.8), transparent 28%),
+        linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
+}
+
+button,
+input,
+select,
+textarea {
+    font: inherit;
+}
+
+.page-shell {
+    width: min(1280px, calc(100% - 28px));
+    margin: 0 auto;
+    padding: 26px 0 40px;
+}
+
+.hero,
+.panel,
+.status-card,
+.metric-card,
+.insight-card {
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    background: var(--panel);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(8px);
+}
+
+.hero {
+    display: grid;
+    grid-template-columns: 1.3fr 1fr;
+    gap: 24px;
+    margin-bottom: 20px;
+    padding: 28px;
+    background:
+        linear-gradient(135deg, rgba(255, 255, 255, 0.78), rgba(246, 251, 241, 0.9)),
+        linear-gradient(120deg, rgba(47, 106, 67, 0.08), rgba(199, 134, 41, 0.04));
+}
+
+.eyebrow,
+.section-eyebrow {
+    margin: 0 0 8px;
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+}
+
+.hero h1,
+.section-head h2 {
+    margin: 0;
+    font-family: "Georgia", "Times New Roman", serif;
+}
+
+.hero h1 {
+    font-size: clamp(34px, 5vw, 56px);
+    line-height: 1.05;
+}
+
+.hero-text {
+    margin: 14px 0 0;
+    max-width: 720px;
+    color: var(--text-soft);
+    line-height: 1.75;
+}
+
+.hero-actions,
+.form-stack,
+.threshold-form {
+    display: grid;
+    gap: 16px;
+}
+
+.control-grid,
+.status-strip,
+.insight-grid,
+.metrics-grid,
+.two-grid,
+.three-grid,
+.form-row {
+    display: grid;
+    gap: 16px;
+}
+
+.control-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.control-wide {
+    grid-column: 1 / -1;
+}
+
+.status-strip,
+.insight-grid,
+.metrics-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-bottom: 16px;
+}
+
+.two-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-bottom: 16px;
+}
+
+.three-grid {
+    grid-template-columns: 1fr 1.2fr 1fr;
+    margin-bottom: 16px;
+}
+
+.form-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.status-card,
+.metric-card,
+.insight-card,
+.panel {
+    padding: 22px;
+}
+
+.status-label,
+.metric-label,
+.control span {
+    color: var(--text-soft);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.status-value,
+.metric-value,
+.insight-value {
+    display: block;
+    margin: 14px 0 8px;
+    line-height: 1;
+}
+
+.status-value {
+    font-size: 34px;
+    font-weight: 700;
+}
+
+.metric-value {
+    font-size: 42px;
+    font-weight: 800;
+}
+
+.insight-value {
+    font-size: 28px;
+    font-weight: 800;
+}
+
+.status-card small,
+.metric-threshold,
+.meta-line,
+.insight-card small {
+    color: var(--text-soft);
+    line-height: 1.6;
+}
+
+.metric-card.is-alert {
+    border-color: rgba(185, 83, 71, 0.24);
+    background: linear-gradient(180deg, rgba(255, 248, 245, 0.98), rgba(255, 239, 235, 0.96));
+}
+
+.soil-humidity {
+    color: #317ec1;
+}
+
+.env-temp {
+    color: #c55444;
+}
+
+.env-humidity {
+    color: #1c88a6;
+}
+
+.brightness {
+    color: #b7771e;
+}
+
+.control {
+    display: grid;
+    gap: 8px;
+}
+
+.control select,
+.control input,
+.form-group input,
+textarea {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid rgba(42, 78, 50, 0.14);
+    border-radius: 14px;
+    color: var(--text-main);
+    background: rgba(255, 255, 255, 0.82);
+}
+
+.control select:focus,
+.control input:focus,
+.form-group input:focus,
+textarea:focus {
+    outline: 2px solid rgba(47, 106, 67, 0.22);
+    border-color: rgba(47, 106, 67, 0.34);
+}
+
+textarea {
+    resize: vertical;
+    min-height: 112px;
+}
+
+.button-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.btn {
+    border: 0;
+    border-radius: 999px;
+    padding: 12px 18px;
+    cursor: pointer;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.btn:hover {
+    transform: translateY(-1px);
+}
+
+.btn-primary {
+    color: #fffdf7;
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-dark) 100%);
+    box-shadow: 0 10px 22px rgba(47, 106, 67, 0.22);
+}
+
+.btn-secondary {
+    color: var(--text-main);
+    background: rgba(255, 255, 255, 0.74);
+    border: 1px solid var(--border);
+}
+
+.section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 16px;
+}
+
+.section-head h2 {
+    font-size: 28px;
+}
+
+.range-switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.range-btn {
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 10px 14px;
+    color: var(--text-main);
+    background: rgba(255, 255, 255, 0.72);
+    cursor: pointer;
+}
+
+.range-btn.is-active {
+    color: #fffdf7;
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-dark) 100%);
+}
+
+.chart {
+    width: 100%;
+    height: 420px;
+}
+
+.analysis-list,
+.alert-list,
+.history-list {
+    display: grid;
+    gap: 12px;
+}
+
+.analysis-list {
+    margin-top: 18px;
+}
+
+.analysis-item,
+.alert-item,
+.history-item {
+    padding: 14px 16px;
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.72);
+}
+
+.alert-item {
+    background: linear-gradient(180deg, rgba(255, 248, 245, 0.98), rgba(255, 239, 235, 0.96));
+    border-color: rgba(185, 83, 71, 0.18);
+}
+
+.analysis-item strong,
+.alert-item strong,
+.history-item strong {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 15px;
+}
+
+.analysis-item span,
+.alert-item span,
+.history-item span {
+    display: block;
+    color: var(--text-soft);
+    font-size: 13px;
+    line-height: 1.65;
+}
+
+.input-group {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 10px;
+    align-items: center;
+}
+
+.input-group span {
+    color: var(--text-soft);
+}
+
+.form-group {
+    display: grid;
+    gap: 8px;
+}
+
+.form-group label {
+    color: var(--text-soft);
+    font-size: 14px;
+}
+
+.switch-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--text-main);
+}
+
+.empty-state {
+    padding: 22px;
+    text-align: center;
+    color: var(--text-soft);
+    border: 1px dashed rgba(42, 78, 50, 0.2);
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.42);
+}
+
+.toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 30;
+    min-width: 240px;
+    max-width: min(440px, calc(100vw - 24px));
+    padding: 14px 16px;
+    border-radius: 16px;
+    color: #fffdf7;
+    background: rgba(24, 41, 31, 0.92);
+    box-shadow: 0 18px 40px rgba(24, 41, 31, 0.24);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(8px);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.toast.is-visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+}
+
+.toast.is-error {
+    background: rgba(149, 54, 42, 0.94);
+}
+
+@media (max-width: 1160px) {
+    .hero,
+    .three-grid,
+    .two-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .status-strip,
+    .insight-grid,
+    .metrics-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 760px) {
+    .page-shell {
+        width: min(100% - 16px, 100%);
+        padding-top: 14px;
+    }
+
+    .hero,
+    .panel,
+    .status-card,
+    .metric-card,
+    .insight-card {
+        border-radius: 20px;
+    }
+
+    .control-grid,
+    .status-strip,
+    .insight-grid,
+    .metrics-grid,
+    .form-row {
+        grid-template-columns: 1fr;
+    }
+
+    .section-head {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .chart {
+        height: 340px;
+    }
+}
