@@ -1,0 +1,103 @@
+from flask import Blueprint, jsonify, request
+
+from models import SensorData
+from utils.alerts import build_alerts
+from utils.queries import apply_time_filters, build_sensor_query, get_latest_threshold, get_sensor_summary
+from utils.serializers import serialize_sensor_row
+from utils.time_utils import format_dt, parse_dt
+
+data_bp = Blueprint("data", __name__, url_prefix="/api")
+
+
+@data_bp.route("/data/realtime", methods=["GET"])
+def get_realtime_data():
+    try:
+        device_id = request.args.get("device_id", type=str)
+        latest_data = build_sensor_query(device_id).order_by(SensorData.server_time.desc()).first()
+        if not latest_data:
+            return jsonify({"status": "error", "msg": "暂无实时数据"}), 404
+
+        latest_threshold = get_latest_threshold()
+        alert_list = build_alerts(latest_data, latest_threshold)
+
+        return jsonify(
+            {
+                "status": "success",
+                "data": serialize_sensor_row(latest_data),
+                "meta": {
+                    "has_active_alerts": bool(alert_list),
+                    "alerts": alert_list,
+                },
+            }
+        ), 200
+    except Exception as exc:
+        return jsonify({"status": "error", "msg": f"查询失败: {exc}"}), 500
+
+
+@data_bp.route("/data/history", methods=["GET"])
+def get_history_data():
+    try:
+        device_id = request.args.get("device_id", type=str)
+        limit = max(1, min(request.args.get("limit", 200, type=int), 2000))
+        hours = request.args.get("hours", type=int)
+        start_time = parse_dt(request.args.get("start_time"))
+        end_time = parse_dt(request.args.get("end_time"))
+
+        query = build_sensor_query(device_id)
+        query = apply_time_filters(query, hours=hours, start_time=start_time, end_time=end_time)
+        history_list = query.order_by(SensorData.server_time.desc()).limit(limit).all()
+        rows = [serialize_sensor_row(item) for item in reversed(history_list)]
+
+        return jsonify(
+            {
+                "status": "success",
+                "filters": {
+                    "device_id": device_id,
+                    "limit": limit,
+                    "hours": hours,
+                    "start_time": format_dt(start_time),
+                    "end_time": format_dt(end_time),
+                },
+                "data": {
+                    "rows": rows,
+                    "series": {
+                        "server_time": [item["server_time"] for item in rows],
+                        "soil_humidity": [item["soil_humidity"] for item in rows],
+                        "env_temperature": [item["env_temperature"] for item in rows],
+                        "env_humidity": [item["env_humidity"] for item in rows],
+                        "brightness": [item["brightness"] for item in rows],
+                    },
+                },
+            }
+        ), 200
+    except Exception as exc:
+        return jsonify({"status": "error", "msg": f"查询失败: {exc}"}), 500
+
+
+@data_bp.route("/data/summary", methods=["GET"])
+def get_data_summary():
+    try:
+        device_id = request.args.get("device_id", type=str)
+        hours = request.args.get("hours", 24, type=int)
+        start_time = parse_dt(request.args.get("start_time"))
+        end_time = parse_dt(request.args.get("end_time"))
+
+        summary = get_sensor_summary(
+            device_id=device_id,
+            hours=hours,
+            start_time=start_time,
+            end_time=end_time,
+        )
+
+        return jsonify(
+            {
+                "status": "success",
+                "data": {
+                    "device_id": device_id,
+                    "hours": hours,
+                    **summary,
+                },
+            }
+        ), 200
+    except Exception as exc:
+        return jsonify({"status": "error", "msg": f"查询失败: {exc}"}), 500

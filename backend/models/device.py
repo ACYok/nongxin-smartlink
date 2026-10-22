@@ -1,0 +1,13 @@
+from extensions import db
+
+
+class Device(db.Model):
+    __tablename__ = "devices"
+
+    device_id = db.Column(db.String(50), primary_key=True)
+    display_name = db.Column(db.String(100), nullable=False)
+    location = db.Column(db.String(120), nullable=True)
+    note = db.Column(db.Text, nullable=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False)
+    updated_at = db.Column(db.DateTime, nullable=False)
