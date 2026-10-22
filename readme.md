@@ -212,3 +212,44 @@ python -m http.server 8000   # 访问 http://127.0.0.1:8000
 | 后端 | Python、Flask、Flask-SQLAlchemy、PyMySQL、Flask-CORS、Werkzeug（密码哈希）、itsdangerous（登录 token） |
 | 数据库 | MySQL 8.x |
 | 前端 | HTML5、CSS3、原生 JavaScript、Apache ECharts 5 |
+
+---
+
+## 九、Git 提交规范
+
+提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/zh-hans/) 约定：
+
+```text
+<type>: <简述>
+
+[可选正文：为什么做、怎么做，而非复述做了什么]
+
+[可选脚注：如 `BREAKING CHANGE: <说明>` 或 `Fixes #<issue>`]
+```
+
+- 首行 = `type` + 英文冒号 + 一个空格 + 中文简述，动词开头、不加句号、不超过 72 字符。
+- 一次提交只做一件事，不混入无关改动。
+
+| type | 用途 |
+| --- | --- |
+| `feat` | 新增功能 |
+| `fix` | 修复缺陷（bug） |
+| `refactor` | 重构（不改行为、不修 bug） |
+| `perf` | 性能优化 |
+| `style` | 纯样式/格式（不影响逻辑） |
+| `docs` | 仅文档改动 |
+| `test` | 新增或修改测试 |
+| `build` | 构建/依赖/工具链 |
+| `chore` | 杂项（目录整理、配置、示例数据） |
+| `revert` | 回滚某次提交 |
+
+示例：
+
+```text
+feat: 新增阈值变更历史接口
+fix: 修复设备状态 20 秒超时误判离线
+refactor: 后端重构为应用工厂 + 蓝图分层
+docs: 补充 Git 提交规范
+```
+
+仓库根目录提供 `.gitmessage` 模板，执行 `git config commit.template .gitmessage` 后 `git commit` 会自动载入；完整约定见 [AGENTS.md](AGENTS.md)。

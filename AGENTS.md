@@ -34,6 +34,52 @@ python -m http.server 8000   # 访问 http://127.0.0.1:8000
 
 **没有测试套件、linter 或 CI 配置**（无 package.json / pyproject.toml / pytest）。改动后靠手动启动后端 + 打开前端验证。
 
+## Git 提交规范
+
+提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/zh-hans/) 约定，与仓库既有历史（`feat:` / `refactor:`）保持一致。格式：
+
+```text
+<type>: <简述>
+
+[可选正文：为什么做、怎么做，而非复述做了什么]
+
+[可选脚注：如 `BREAKING CHANGE: <说明>` 或 `Fixes #<issue>`]
+```
+
+- **首行** = `type` + 英文冒号 + 一个空格 + 中文简述；动词开头、不加句号、不超过 72 字符。
+- **正文/脚注** 可省略；写正文时与首行空一行，讲「为什么/如何」，而非罗列 diff。
+- **一次提交只做一件事**，不混入无关改动。
+
+### type 取值
+
+| type | 用途 |
+| --- | --- |
+| `feat` | 新增功能 |
+| `fix` | 修复缺陷（bug） |
+| `refactor` | 重构：既不改行为也不修 bug |
+| `perf` | 性能优化 |
+| `style` | 纯样式/格式（不影响逻辑） |
+| `docs` | 仅文档改动 |
+| `test` | 新增或修改测试 |
+| `build` | 构建/依赖/工具链（如 requirements.txt、固件库依赖） |
+| `chore` | 其他杂项（目录整理、配置、示例数据） |
+| `revert` | 回滚某次提交，首行写 `revert: <被回滚提交的首行>` |
+
+### 示例
+
+```text
+feat: 新增阈值变更历史接口
+fix: 修复设备状态 20 秒超时误判离线
+refactor: 后端重构为应用工厂 + 蓝图分层
+docs: 补充 Git 提交规范
+```
+
+破坏性变更在简述后加 `!`（如 `feat!: ...`），或在正文脚注写 `BREAKING CHANGE:`。
+
+### 提交模板
+
+仓库根目录提供 [.gitmessage](.gitmessage) 模板，执行 `git config commit.template .gitmessage` 后 `git commit` 会自动载入。
+
 ## 后端架构
 
 采用 Flask **应用工厂**模式，入口 [backend/app.py](backend/app.py) 的 `create_app()` 完成：加载配置 → `CORS` → `db.init_app` → `register_blueprints` → `db.create_all()`。注意 `app.py` 在模块级就执行了 `app = create_app()`，并在 `create_app` 内 `db.create_all()`，因此**导入 `app` 模块即会建表**；模型需在 `models/__init__.py` 中导出（`app.py` 顶部 `# noqa: F401` 导入即为此）。
