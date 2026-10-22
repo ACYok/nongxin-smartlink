@@ -3,174 +3,184 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>农业物联网控制台</title>
-    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
-    <link rel="stylesheet" href="css/style.css">
+    <title>农芯智联 · 田间指挥舱</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230c1410'/%3E%3Cpath d='M16 26c0-8 2-14 10-18-1 10-4 16-10 18zm0 0c0-6-1.5-10-8-13 1 8 3 12 8 13z' fill='%238fe388'/%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;900&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/style.css?v=5">
 </head>
 <body>
-    <div class="page-shell">
-          <header class="hero">
-            <div class="hero-copy">
-                <p class="eyebrow">AGRI IOT OPS</p>
-                <h1>农业物联网控制台</h1>
-                <p class="hero-text">
-                    在一个界面里查看设备档案、趋势分析、实时告警和阈值配置，方便演示、联调和后续扩展。
-                </p>
+    <div class="bg-scene" aria-hidden="true">
+        <div class="bg-grid"></div>
+        <div class="bg-glow bg-glow-a"></div>
+        <div class="bg-glow bg-glow-b"></div>
+    </div>
+
+    <!-- ═══════════ 顶栏 ═══════════ -->
+    <header class="topbar">
+        <div class="brand">
+            <span class="brand-mark">
+                <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+                    <rect width="32" height="32" rx="9" fill="rgba(143,227,136,0.12)"/>
+                    <path d="M16 26c0-8 2-14 10-18-1 10-4 16-10 18zm0 0c0-6-1.5-10-8-13 1 8 3 12 8 13z" fill="#8fe388"/>
+                    <circle cx="16" cy="16" r="2.2" fill="#0c1410"/>
+                </svg>
+            </span>
+            <div class="brand-text">
+                <strong>农芯智联</strong>
+                <span>FIELD OPS CONSOLE · 农业物联网指挥舱</span>
             </div>
+        </div>
 
-            <div class="hero-actions">
-                <div class="control-grid">
-                    <label class="control">
-                        <span>当前设备</span>
-                        <select id="device-select"></select>
-                    </label>
+        <div class="topbar-center">
+            <label class="device-picker">
+                <span class="dot dot-live" id="conn-dot"></span>
+                <select id="device-select" aria-label="选择设备"></select>
+            </label>
+            <div class="conn-pill" id="conn-pill">连接中</div>
+        </div>
 
-                    <label class="control">
-                        <span>自动刷新</span>
-                        <select id="refresh-interval">
-                            <option value="5000">5 秒</option>
-                            <option value="10000">10 秒</option>
-                            <option value="30000">30 秒</option>
-                            <option value="0">关闭</option>
-                        </select>
-                    </label>
+        <div class="topbar-right">
+            <div class="clock">
+                <strong id="clock-time">--:--:--</strong>
+                <span id="clock-date">----年--月--日</span>
+            </div>
+            <label class="refresh-picker">
+                <span>自动刷新</span>
+                <select id="refresh-interval">
+                    <option value="5000" selected>5s</option>
+                    <option value="10000">10s</option>
+                    <option value="30000">30s</option>
+                    <option value="0">关闭</option>
+                </select>
+            </label>
+            <button id="refresh-now" class="btn btn-ghost" type="button" title="立即刷新">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 4v5h-5"/></svg>
+                刷新
+            </button>
+            <div class="user-chip" id="user-chip" title="当前登录用户">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+                <span id="user-name">--</span>
+            </div>
+            <button id="logout" class="btn btn-ghost btn-icon" type="button" title="退出登录">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>
+            </button>
+            <button id="open-settings" class="btn btn-ghost btn-icon" type="button" title="管理员令牌设置">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.9-2.9l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.9-2.9l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.9 2.9l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/></svg>
+            </button>
+        </div>
+        <div class="refresh-progress" id="refresh-progress"></div>
+    </header>
 
-                    <label class="control control-wide">
-                        <span>管理员令牌</span>
-                        <input id="admin-token" type="password" placeholder="未配置时可留空">
-                    </label>
-                </div>
+    <!-- ═══════════ 主区域 ═══════════ -->
+    <main class="page-shell">
 
-                <div class="button-row">
-                    <button id="save-token" class="btn btn-secondary" type="button">保存令牌</button>
-                    <button id="refresh-now" class="btn btn-primary" type="button">立即刷新</button>
-                    <button id="export-history" class="btn btn-secondary" type="button">导出 CSV</button>
+        <!-- 横幅 -->
+        <section class="hero reveal">
+            <div class="hero-media" aria-hidden="true"></div>
+            <div class="hero-inner">
+                <p class="eyebrow">SMART GREENHOUSE · ESP32 × FLASK × MYSQL</p>
+                <h1>一方屏幕，<br>守望整片温室。</h1>
+                <p class="hero-text">土壤、温湿度、光照四项指标实时上云，阈值告警自动触发，历史趋势一屏纵览。</p>
+                <div class="hero-stats">
+                    <div class="hero-stat">
+                        <span>最后上报</span>
+                        <strong id="last-upload-time">--</strong>
+                    </div>
+                    <div class="hero-stat">
+                        <span>累计样本</span>
+                        <strong id="sample-count">0</strong>
+                    </div>
+                    <div class="hero-stat">
+                        <span>当前范围</span>
+                        <strong id="current-range-label">近 24 小时</strong>
+                    </div>
                 </div>
             </div>
-        </header>
-
-        <section class="status-strip">
-            <article class="status-card">
-                <span class="status-label">设备状态</span>
-                <strong id="device-status" class="status-value">--</strong>
-                <small id="device-status-detail">等待设备数据</small>
-            </article>
-            <article class="status-card">
-                <span class="status-label">最后上报</span>
-                <strong id="last-upload-time" class="status-value">--</strong>
-                <small id="device-label">暂无设备</small>
-            </article>
-            <article class="status-card">
-                <span class="status-label">当前告警</span>
-                <strong id="active-alert-count" class="status-value">0</strong>
-                <small id="active-alert-summary">暂无告警</small>
-            </article>
-            <article class="status-card">
-                <span class="status-label">累计样本</span>
-                <strong id="sample-count" class="status-value">0</strong>
-                <small id="current-range-label">当前图表范围: 近 24 小时</small>
-            </article>
+            <div class="hero-badges" id="hero-badges"></div>
         </section>
 
-        <section class="insight-grid">
-            <article class="insight-card">
-                <span class="status-label">平均温度</span>
-                <strong id="summary-temp" class="insight-value">--</strong>
-                <small id="summary-temp-detail">等待统计数据</small>
-            </article>
-            <article class="insight-card">
-                <span class="status-label">平均湿度</span>
-                <strong id="summary-humidity" class="insight-value">--</strong>
-                <small id="summary-humidity-detail">等待统计数据</small>
-            </article>
-            <article class="insight-card">
-                <span class="status-label">平均土壤湿度</span>
-                <strong id="summary-soil" class="insight-value">--</strong>
-                <small id="summary-soil-detail">等待统计数据</small>
-            </article>
-            <article class="insight-card">
-                <span class="status-label">平均光敏值</span>
-                <strong id="summary-brightness" class="insight-value">--</strong>
-                <small id="summary-brightness-detail">等待统计数据</small>
-            </article>
-        </section>
+        <!-- 实时指标卡 -->
+        <section class="metrics-grid" id="metrics-grid"></section>
 
-        <section class="metrics-grid">
-            <article class="metric-card" data-metric="soil_humidity">
-                <p class="metric-label">土壤湿度</p>
-                <strong id="soil-humidity-value" class="metric-value soil-humidity">--</strong>
-                <span id="soil-threshold-desc" class="metric-threshold">阈值: --</span>
-            </article>
-            <article class="metric-card" data-metric="env_temperature">
-                <p class="metric-label">环境温度</p>
-                <strong id="env-temp-value" class="metric-value env-temp">--</strong>
-                <span id="temp-threshold-desc" class="metric-threshold">阈值: --</span>
-            </article>
-            <article class="metric-card" data-metric="env_humidity">
-                <p class="metric-label">环境湿度</p>
-                <strong id="env-humidity-value" class="metric-value env-humidity">--</strong>
-                <span id="humidity-threshold-desc" class="metric-threshold">阈值: --</span>
-            </article>
-            <article class="metric-card" data-metric="brightness">
-                <p class="metric-label">光敏值</p>
-                <strong id="brightness-value" class="metric-value brightness">--</strong>
-                <span id="brightness-threshold-desc" class="metric-threshold">补光阈值: --</span>
-            </article>
-        </section>
-
-        <section class="panel chart-panel">
+        <!-- 历史趋势 -->
+        <section class="panel chart-panel reveal">
             <div class="section-head">
                 <div>
-                    <p class="section-eyebrow">HISTORY</p>
+                    <p class="section-eyebrow">HISTORY TREND</p>
                     <h2>历史趋势与分析</h2>
                 </div>
-
-                <div id="history-range" class="range-switch">
-                    <button type="button" class="range-btn" data-hours="1">近 1 小时</button>
-                    <button type="button" class="range-btn is-active" data-hours="24">近 24 小时</button>
-                    <button type="button" class="range-btn" data-hours="168">近 7 天</button>
+                <div class="head-tools">
+                    <div class="metric-toggles" id="metric-toggles"></div>
+                    <div class="range-switch" id="history-range">
+                        <button type="button" class="range-btn" data-hours="1">1h</button>
+                        <button type="button" class="range-btn is-active" data-hours="24">24h</button>
+                        <button type="button" class="range-btn" data-hours="168">7d</button>
+                    </div>
+                    <button id="export-history" class="btn btn-ghost" type="button">导出 CSV</button>
                 </div>
             </div>
-
             <div id="history-chart" class="chart"></div>
-
             <div class="analysis-list" id="analysis-list">
                 <div class="empty-state">等待统计分析</div>
             </div>
         </section>
 
-        <section class="three-grid">
+        <!-- 概览统计 -->
+        <section class="insight-grid reveal">
+            <article class="insight-card">
+                <span class="insight-label env-temp">环境温度</span>
+                <strong id="summary-temp" class="insight-value">--</strong>
+                <small id="summary-temp-detail">等待统计数据</small>
+            </article>
+            <article class="insight-card">
+                <span class="insight-label env-humidity">环境湿度</span>
+                <strong id="summary-humidity" class="insight-value">--</strong>
+                <small id="summary-humidity-detail">等待统计数据</small>
+            </article>
+            <article class="insight-card">
+                <span class="insight-label soil-humidity">土壤湿度</span>
+                <strong id="summary-soil" class="insight-value">--</strong>
+                <small id="summary-soil-detail">等待统计数据</small>
+            </article>
+            <article class="insight-card">
+                <span class="insight-label brightness">光照强度</span>
+                <strong id="summary-brightness" class="insight-value">--</strong>
+                <small id="summary-brightness-detail">等待统计数据</small>
+            </article>
+        </section>
+
+        <!-- 告警 -->
+        <section class="two-grid reveal">
             <section class="panel">
                 <div class="section-head">
                     <div>
-                        <p class="section-eyebrow">DEVICE</p>
-                        <h2>设备档案</h2>
+                        <p class="section-eyebrow">LIVE ALERTS</p>
+                        <h2>当前告警 <span class="alert-count-badge" id="active-alert-count">0</span></h2>
                     </div>
                 </div>
-
-                <div class="form-stack">
-                    <label class="control">
-                        <span>显示名称</span>
-                        <input id="device-name" type="text" placeholder="例如：一号温室">
-                    </label>
-                    <label class="control">
-                        <span>部署位置</span>
-                        <input id="device-location" type="text" placeholder="例如：东侧大棚 A 区">
-                    </label>
-                    <label class="control">
-                        <span>备注</span>
-                        <textarea id="device-note" rows="5" placeholder="记录设备用途、安装时间、维护事项"></textarea>
-                    </label>
-                    <label class="switch-row">
-                        <input id="device-enabled" type="checkbox" checked>
-                        <span>启用该设备</span>
-                    </label>
-                    <div class="button-row">
-                        <button id="save-device" class="btn btn-primary" type="button">保存设备信息</button>
-                    </div>
-                </div>
+                <div id="alert-list" class="alert-list"><div class="empty-state">暂无告警，作物生长状态良好</div></div>
             </section>
 
+            <section class="panel">
+                <div class="section-head">
+                    <div>
+                        <p class="section-eyebrow">ALERT CENTER</p>
+                        <h2>告警中心</h2>
+                    </div>
+                    <div class="chip-row" id="alert-filter">
+                        <button type="button" class="chip is-active" data-status="all">全部</button>
+                        <button type="button" class="chip" data-status="active">进行中</button>
+                        <button type="button" class="chip" data-status="resolved">已恢复</button>
+                    </div>
+                </div>
+                <div id="alert-history-list" class="history-list"><div class="empty-state">暂无告警事件</div></div>
+            </section>
+        </section>
+
+        <!-- 配置区 -->
+        <section class="two-grid reveal">
             <section class="panel">
                 <div class="section-head">
                     <div>
@@ -180,83 +190,140 @@
                 </div>
 
                 <div class="threshold-form">
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="soil-min">土壤湿度阈值 (%)</label>
-                            <div class="input-group">
-                                <input type="number" step="0.1" id="soil-min">
-                                <span>~</span>
-                                <input type="number" step="0.1" id="soil-max">
-                            </div>
-                        </div>
-
-                        <div class="form-group">
-                            <label for="temp-min">环境温度阈值 (°C)</label>
-                            <div class="input-group">
-                                <input type="number" step="0.1" id="temp-min">
-                                <span>~</span>
-                                <input type="number" step="0.1" id="temp-max">
-                            </div>
-                        </div>
-
-                        <div class="form-group">
-                            <label for="humidity-min">环境湿度阈值 (%)</label>
-                            <div class="input-group">
-                                <input type="number" step="0.1" id="humidity-min">
-                                <span>~</span>
-                                <input type="number" step="0.1" id="humidity-max">
-                            </div>
-                        </div>
-                    </div>
-
                     <div class="form-group">
-                        <label for="brightness-min">补光阈值（光敏值小于等于此值时补光）</label>
-                        <input type="number" step="1" min="0" max="100" id="brightness-min">
+                        <label><i class="tag-dot soil-humidity"></i>土壤湿度 (%)</label>
+                        <div class="input-pair">
+                            <input type="number" step="0.1" id="soil-min" placeholder="下限">
+                            <span>~</span>
+                            <input type="number" step="0.1" id="soil-max" placeholder="上限">
+                        </div>
                     </div>
-
+                    <div class="form-group">
+                        <label><i class="tag-dot env-temp"></i>环境温度 (°C)</label>
+                        <div class="input-pair">
+                            <input type="number" step="0.1" id="temp-min" placeholder="下限">
+                            <span>~</span>
+                            <input type="number" step="0.1" id="temp-max" placeholder="上限">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label><i class="tag-dot env-humidity"></i>环境湿度 (%)</label>
+                        <div class="input-pair">
+                            <input type="number" step="0.1" id="humidity-min" placeholder="下限">
+                            <span>~</span>
+                            <input type="number" step="0.1" id="humidity-max" placeholder="上限">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label><i class="tag-dot brightness"></i>补光阈值（光敏值 ≤ 此值时补光）</label>
+                        <div class="input-pair single">
+                            <input type="number" step="1" min="0" max="100" id="brightness-min">
+                        </div>
+                    </div>
                     <div class="button-row">
                         <button id="save-threshold" class="btn btn-primary" type="button">保存阈值</button>
+                        <span id="threshold-updated-time" class="meta-line">最近更新: --</span>
                     </div>
-                    <p id="threshold-updated-time" class="meta-line">最近阈值更新时间: --</p>
                 </div>
+
+                <div class="subhead">
+                    <p class="section-eyebrow">AUDIT TRAIL</p>
+                    <h3>阈值变更历史</h3>
+                </div>
+                <div id="threshold-history-list" class="history-list compact"><div class="empty-state">暂无阈值记录</div></div>
             </section>
 
             <section class="panel">
                 <div class="section-head">
                     <div>
-                        <p class="section-eyebrow">AUDIT</p>
-                        <h2>阈值变更历史</h2>
+                        <p class="section-eyebrow">DEVICE PROFILE</p>
+                        <h2>设备档案</h2>
                     </div>
                 </div>
-                <div id="threshold-history-list" class="history-list empty-state">暂无阈值记录</div>
+
+                <div class="device-meta" id="device-meta"></div>
+
+                <div class="form-stack">
+                    <label class="field">
+                        <span>显示名称</span>
+                        <input id="device-name" type="text" placeholder="例如：一号温室">
+                    </label>
+                    <label class="field">
+                        <span>部署位置</span>
+                        <input id="device-location" type="text" placeholder="例如：东侧大棚 A 区">
+                    </label>
+                    <label class="field">
+                        <span>备注</span>
+                        <textarea id="device-note" rows="4" placeholder="记录设备用途、安装时间、维护事项"></textarea>
+                    </label>
+                    <label class="switch-row">
+                        <input id="device-enabled" type="checkbox" checked>
+                        <span class="switch-ui"></span>
+                        <span>启用该设备</span>
+                    </label>
+                    <div class="button-row">
+                        <button id="save-device" class="btn btn-primary" type="button">保存设备信息</button>
+                    </div>
+                </div>
             </section>
         </section>
 
-        <section class="two-grid">
-            <section class="panel">
-                <div class="section-head">
-                    <div>
-                        <p class="section-eyebrow">ACTIVE ALERTS</p>
-                        <h2>当前告警</h2>
-                    </div>
-                </div>
-                <div id="alert-list" class="alert-list empty-state">暂无告警</div>
-            </section>
+        <footer class="foot">
+            <span>农芯智联 Nongxin SmartLink · 农业物联网监测系统</span>
+            <span>ESP32 终端 · Flask 后端 · MySQL 持久化 · ECharts 可视化</span>
+        </footer>
+    </main>
 
-            <section class="panel">
-                <div class="section-head">
-                    <div>
-                        <p class="section-eyebrow">ALERT HISTORY</p>
-                        <h2>告警中心</h2>
-                    </div>
+    <!-- ═══════════ 设置弹窗 ═══════════ -->
+    <div class="modal-mask" id="settings-modal" hidden>
+        <div class="modal" role="dialog" aria-modal="true" aria-label="管理员令牌">
+            <div class="section-head">
+                <div>
+                    <p class="section-eyebrow">ADMIN TOKEN</p>
+                    <h2>管理员令牌</h2>
                 </div>
-                <div id="alert-history-list" class="history-list empty-state">暂无告警事件</div>
-            </section>
-        </section>
+                <button class="btn btn-ghost btn-icon" id="close-settings" type="button" title="关闭">✕</button>
+            </div>
+            <p class="modal-text">保存阈值、修改设备档案需要管理员令牌；若后端未配置令牌校验，可留空。</p>
+            <label class="field">
+                <span>令牌</span>
+                <input id="admin-token" type="password" placeholder="未配置时可留空" autocomplete="off">
+            </label>
+            <div class="button-row">
+                <button id="save-token" class="btn btn-primary" type="button">保存令牌</button>
+            </div>
+        </div>
     </div>
 
     <div id="toast" class="toast"></div>
 
-    <script src="js/main.js"></script>
+    <script>
+        /* ECharts 多 CDN 容错加载：主源失败自动切换备用源 */
+        (function () {
+            var cdns = [
+                "https://cdn.bootcdn.net/ajax/libs/echarts/5.4.3/echarts.min.js",
+                "https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js",
+                "https://unpkg.com/echarts@5.4.3/dist/echarts.min.js"
+            ];
+            var index = 0;
+            function loadEcharts() {
+                if (window.echarts || index >= cdns.length) {
+                    loadApp();
+                    return;
+                }
+                var script = document.createElement("script");
+                script.src = cdns[index++];
+                script.onload = loadEcharts;
+                script.onerror = loadEcharts;
+                document.head.appendChild(script);
+            }
+            function loadApp() {
+                var script = document.createElement("script");
+                script.src = "js/main.js?v=5";
+                document.body.appendChild(script);
+            }
+            loadEcharts();
+        })();
+    </script>
 </body>
 </html>

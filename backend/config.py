@@ -17,5 +17,6 @@ class Config:
 
 
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
+SECRET_KEY = os.getenv("SECRET_KEY", "nongxin-smartlink-dev-secret")
 FLASK_PORT = int(os.getenv("FLASK_PORT", 5000))
 DEBUG = os.getenv("FLASK_ENV") == "development"

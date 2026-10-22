@@ -4,9 +4,11 @@ def register_blueprints(app):
     from .device import device_bp
     from .alert import alert_bp
     from .data import data_bp
+    from .auth import auth_bp
 
     app.register_blueprint(upload_bp)
     app.register_blueprint(threshold_bp)
     app.register_blueprint(device_bp)
     app.register_blueprint(alert_bp)
     app.register_blueprint(data_bp)
+    app.register_blueprint(auth_bp)

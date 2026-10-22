@@ -2455,4 +2455,18 @@ INSERT INTO `thresholds` VALUES (40, 10.0, 40.0, 15.0, 30.0, 0.0, 85.0, 26, '202
 INSERT INTO `thresholds` VALUES (41, 10.0, 40.0, 15.0, 30.0, 0.0, 85.0, 26, '2026-04-27 20:58:34');
 INSERT INTO `thresholds` VALUES (42, 0.0, 40.0, 15.0, 30.0, 0.0, 85.0, 26, '2026-04-27 21:10:33');
 
+-- ----------------------------
+-- Table structure for users
+-- ----------------------------
+DROP TABLE IF EXISTS `users`;
+CREATE TABLE `users`  (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `username` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `password_hash` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `created_at` datetime NOT NULL,
+  `last_login_at` datetime NULL DEFAULT NULL,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_users_username`(`username`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
+
 SET FOREIGN_KEY_CHECKS = 1;

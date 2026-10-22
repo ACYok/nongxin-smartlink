@@ -4,6 +4,6 @@
 Flask==3.1.2              # Web 框架
 Flask-Cors==6.0.5         # 跨域资源共享（前端控制台访问）
 Flask-SQLAlchemy==3.1.1   # ORM 与数据库集成
-SQLAlchemy==2.0.30        # 数据库抽象层（聚合统计等）
+SQLAlchemy==2.0.55        # 数据库抽象层（Python 3.13 需 2.0.36 及以上）
 PyMySQL==1.1.0            # MySQL 数据库驱动
 python-dotenv==1.0.1      # 读取 .env 环境变量

@@ -1,5 +1,21 @@
+/* ═════════════════════════════════════════════
+   农芯智联 · FIELD OPS CONSOLE
+   前端逻辑：设备 / 实时指标 / 趋势图 / 告警 / 阈值
+   ═════════════════════════════════════════════ */
+
 const BASE_URL = "http://127.0.0.1:5000/api";
 const TOKEN_STORAGE_KEY = "agri_iot_admin_token";
+
+/* 指标元数据（与后端字段一致） */
+const METRICS = [
+    { key: "soil_humidity", label: "土壤湿度", color: "#6aa6ff", unit: "%", decimals: 1, axis: 0, gaugeMax: 100 },
+    { key: "env_temperature", label: "环境温度", color: "#ff7a66", unit: "°C", decimals: 1, axis: 1, gaugeMax: 50 },
+    { key: "env_humidity", label: "环境湿度", color: "#4fd8c4", unit: "%", decimals: 1, axis: 0, gaugeMax: 100 },
+    { key: "brightness", label: "光照强度", color: "#ffc357", unit: "%", decimals: 0, axis: 0, gaugeMax: 100 },
+];
+
+const GAUGE_R = 40;
+const GAUGE_C = 2 * Math.PI * GAUGE_R;
 
 const state = {
     devices: [],
@@ -8,26 +24,119 @@ const state = {
     historyHours: 24,
     chart: null,
     historyRows: [],
+    threshold: null,
+    hiddenMetrics: new Set(),
+    alertStatusFilter: "all",
     refreshTimer: null,
     toastTimer: null,
     adminToken: localStorage.getItem(TOKEN_STORAGE_KEY) || "",
 };
 
+/* ── 启动 ─────────────────────────────────── */
+
+/* 登录门控：未登录跳转登录页；已登录则显示用户名并提供退出 */
+function requireSession() {
+    const raw = localStorage.getItem("agri_iot_session");
+    if (!raw || !localStorage.getItem("agri_iot_auth_token")) {
+        window.location.replace("login.html");
+        return false;
+    }
+    try {
+        const session = JSON.parse(raw);
+        document.getElementById("user-name").textContent = session.username || "--";
+    } catch {
+        window.location.replace("login.html");
+        return false;
+    }
+    return true;
+}
+
+function logout() {
+    localStorage.removeItem("agri_iot_session");
+    localStorage.removeItem("agri_iot_auth_token");
+    window.location.replace("login.html");
+}
+
 window.addEventListener("load", async () => {
+    if (!requireSession()) return;
+    buildMetricCards();
+    buildMetricToggles();
     bindEvents();
     initChart();
+    startClock();
     restoreAdminToken();
-    setRangeButtonState(state.historyHours);
 
     try {
         await loadDevices();
         await refreshDashboard();
-        scheduleAutoRefresh();
     } catch (error) {
         console.error(error);
         showToast(error.message || "初始化失败，请检查后端服务", "error");
     }
+    scheduleAutoRefresh();
 });
+
+/* ── 构建 DOM ─────────────────────────────── */
+
+function buildMetricCards() {
+    const grid = document.getElementById("metrics-grid");
+    grid.innerHTML = METRICS.map((metric) => `
+        <article class="metric-card reveal" id="metric-card-${metric.key}" data-metric="${metric.key}">
+            <div class="metric-top">
+                <span class="metric-label">${metric.label}</span>
+                <span class="metric-state" id="metric-state-${metric.key}">--</span>
+            </div>
+            <div class="metric-body">
+                <div class="gauge">
+                    <svg width="92" height="92" viewBox="0 0 92 92">
+                        <circle class="gauge-track" cx="46" cy="46" r="${GAUGE_R}" fill="none" stroke-width="7"/>
+                        <circle class="gauge-val" id="gauge-${metric.key}" cx="46" cy="46" r="${GAUGE_R}" fill="none"
+                                stroke="${metric.color}" stroke-width="7"
+                                stroke-dasharray="${GAUGE_C.toFixed(1)}" stroke-dashoffset="${GAUGE_C.toFixed(1)}"/>
+                    </svg>
+                    <div class="gauge-num" id="gauge-num-${metric.key}" style="color:${metric.color}">--</div>
+                </div>
+                <div class="metric-read">
+                    <div>
+                        <span class="metric-value" id="value-${metric.key}" style="color:${metric.color}">--</span>
+                        <span class="metric-unit">${metric.unit}</span>
+                    </div>
+                    <span class="metric-threshold" id="thr-desc-${metric.key}">阈值: --</span>
+                </div>
+            </div>
+            <svg class="spark" id="spark-${metric.key}" viewBox="0 0 100 30" preserveAspectRatio="none" hidden></svg>
+            <div class="thr-bar" id="thr-bar-${metric.key}">
+                <div class="thr-zone" id="thr-zone-${metric.key}"></div>
+                <div class="thr-cursor" id="thr-cursor-${metric.key}" style="background:${metric.color}"></div>
+            </div>
+        </article>
+    `).join("");
+}
+
+function buildMetricToggles() {
+    const box = document.getElementById("metric-toggles");
+    box.innerHTML = METRICS.map((metric) => `
+        <button type="button" class="mtoggle is-on" id="mtoggle-${metric.key}" data-metric="${metric.key}" style="--c:${metric.color}">
+            <i style="background:${metric.color}"></i>${metric.label}
+        </button>
+    `).join("");
+
+    box.querySelectorAll(".mtoggle").forEach((button) => {
+        button.addEventListener("click", () => {
+            const key = button.dataset.metric;
+            if (state.hiddenMetrics.has(key)) {
+                state.hiddenMetrics.delete(key);
+                button.classList.add("is-on");
+            } else {
+                state.hiddenMetrics.add(key);
+                button.classList.remove("is-on");
+            }
+            renderChart();
+        });
+    });
+}
+
+/* ── 事件绑定 ─────────────────────────────── */
 
 function bindEvents() {
     document.getElementById("device-select").addEventListener("change", async (event) => {
@@ -38,12 +147,6 @@ function bindEvents() {
     document.getElementById("refresh-interval").addEventListener("change", (event) => {
         state.refreshIntervalMs = Number.parseInt(event.target.value, 10);
         scheduleAutoRefresh();
-    });
-
-    document.getElementById("save-token").addEventListener("click", () => {
-        state.adminToken = document.getElementById("admin-token").value.trim();
-        localStorage.setItem(TOKEN_STORAGE_KEY, state.adminToken);
-        showToast(state.adminToken ? "管理员令牌已保存" : "管理员令牌已清空");
     });
 
     document.getElementById("refresh-now").addEventListener("click", async () => {
@@ -59,15 +162,42 @@ function bindEvents() {
         button.addEventListener("click", async () => {
             state.historyHours = Number.parseInt(button.dataset.hours, 10);
             setRangeButtonState(state.historyHours);
-            await refreshHistory();
-            await refreshSummary();
+            await refreshHistoryAndSummary();
         });
     });
 
-    window.addEventListener("resize", () => {
-        if (state.chart) {
-            state.chart.resize();
+    document.querySelectorAll("#alert-filter .chip").forEach((chip) => {
+        chip.addEventListener("click", async () => {
+            state.alertStatusFilter = chip.dataset.status;
+            document.querySelectorAll("#alert-filter .chip").forEach((item) => {
+                item.classList.toggle("is-active", item === chip);
+            });
+            await refreshAlertHistory();
+        });
+    });
+
+    document.getElementById("open-settings").addEventListener("click", () => {
+        document.getElementById("settings-modal").hidden = false;
+    });
+    document.getElementById("close-settings").addEventListener("click", () => {
+        document.getElementById("settings-modal").hidden = true;
+    });
+    document.getElementById("settings-modal").addEventListener("click", (event) => {
+        if (event.target.id === "settings-modal") {
+            event.target.hidden = true;
         }
+    });
+    document.getElementById("save-token").addEventListener("click", () => {
+        state.adminToken = document.getElementById("admin-token").value.trim();
+        localStorage.setItem(TOKEN_STORAGE_KEY, state.adminToken);
+        document.getElementById("settings-modal").hidden = true;
+        showToast(state.adminToken ? "管理员令牌已保存" : "管理员令牌已清空");
+    });
+
+    document.getElementById("logout").addEventListener("click", logout);
+
+    window.addEventListener("resize", () => {
+        if (state.chart) state.chart.resize();
     });
 }
 
@@ -75,15 +205,11 @@ function restoreAdminToken() {
     document.getElementById("admin-token").value = state.adminToken;
 }
 
-function initChart() {
-    state.chart = echarts.init(document.getElementById("history-chart"));
-}
+/* ── 网络层（单个接口失败不影响整体） ────────── */
 
-function getRequestHeaders(extraHeaders = {}) {
-    const headers = { ...extraHeaders };
-    if (state.adminToken) {
-        headers["X-Admin-Token"] = state.adminToken;
-    }
+function authHeaders(extra = {}) {
+    const headers = { ...extra };
+    if (state.adminToken) headers["X-Admin-Token"] = state.adminToken;
     return headers;
 }
 
@@ -97,25 +223,56 @@ function buildUrl(path, params = {}) {
     return url.toString();
 }
 
-async function requestJson(path, params = {}, options = {}) {
-    const requestOptions = {
-        ...options,
-        headers: getRequestHeaders(options.headers || {}),
-    };
-    const response = await fetch(buildUrl(path, params), requestOptions);
-    const payload = await response.json();
-
-    if (!response.ok || payload.status !== "success") {
-        throw new Error(payload.msg || "请求失败");
+async function apiGet(path, params = {}) {
+    try {
+        const response = await fetch(buildUrl(path, params), { headers: authHeaders() });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload.status !== "success") {
+            return { ok: false, status: response.status, msg: payload.msg || "请求失败" };
+        }
+        return { ok: true, payload };
+    } catch (error) {
+        return { ok: false, status: 0, msg: "无法连接后端服务" };
     }
-
-    return payload;
 }
 
-async function loadDevices() {
-    const payload = await requestJson("/devices");
-    state.devices = payload.data || [];
+async function apiSend(path, method, body) {
+    try {
+        const response = await fetch(buildUrl(path), {
+            method,
+            headers: authHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify(body),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload.status !== "success") {
+            throw new Error(payload.msg || "请求失败");
+        }
+        return payload;
+    } catch (error) {
+        throw new Error(error.message || "网络错误");
+    }
+}
 
+/* ── 数据加载 ─────────────────────────────── */
+
+async function loadDevices() {
+    const result = await apiGet("/devices");
+    if (!result.ok) {
+        state.devices = [];
+        renderDeviceSelect();
+        renderEmptyDashboard();
+        throw new Error(result.msg);
+    }
+
+    state.devices = result.payload.data || [];
+    renderDeviceSelect();
+
+    if (!state.devices.length) {
+        renderEmptyDashboard();
+    }
+}
+
+function renderDeviceSelect() {
     const select = document.getElementById("device-select");
     select.innerHTML = "";
 
@@ -126,7 +283,6 @@ async function loadDevices() {
         select.appendChild(option);
         select.disabled = true;
         state.selectedDeviceId = "";
-        renderEmptyDashboard();
         return;
     }
 
@@ -146,106 +302,145 @@ async function loadDevices() {
     select.value = state.selectedDeviceId;
 }
 
-async function refreshDashboard() {
+async function refreshDashboard({ silent = false } = {}) {
     if (!state.selectedDeviceId) {
         renderEmptyDashboard();
         return;
     }
 
     const params = { device_id: state.selectedDeviceId };
-    const [
-        statusPayload,
-        realtimePayload,
-        thresholdPayload,
-        thresholdHistoryPayload,
-        historyPayload,
-        summaryPayload,
-        alertHistoryPayload,
-    ] = await Promise.all([
-        requestJson("/device/status", params),
-        requestJson("/data/realtime", params),
-        requestJson("/threshold/get"),
-        requestJson("/threshold/history", { limit: 8 }),
-        requestJson("/data/history", { ...params, hours: state.historyHours, limit: 600 }),
-        requestJson("/data/summary", { ...params, hours: state.historyHours }),
-        requestJson("/alerts", { ...params, limit: 10, status: "all" }),
+    const [status, realtime, threshold, thresholdHistory, history, summary, alertHistory] = await Promise.all([
+        apiGet("/device/status", params),
+        apiGet("/data/realtime", params),
+        apiGet("/threshold/get"),
+        apiGet("/threshold/history", { limit: 8 }),
+        apiGet("/data/history", { ...params, hours: state.historyHours, limit: 600 }),
+        apiGet("/data/summary", { ...params, hours: state.historyHours }),
+        apiGet("/alerts", { ...params, limit: 10, status: state.alertStatusFilter }),
     ]);
 
-    applyStatus(statusPayload.data);
-    applyRealtime(realtimePayload.data, realtimePayload.meta?.alerts || []);
-    applyThreshold(thresholdPayload.data);
-    applyThresholdHistory(thresholdHistoryPayload.data || []);
-    applyHistory(historyPayload.data?.rows || []);
-    applySummary(summaryPayload.data);
-    applyAlertHistory(alertHistoryPayload.data || []);
-}
-
-async function refreshHistory() {
-    if (!state.selectedDeviceId) {
+    if (!status.ok && !realtime.ok && status.status !== 404) {
+        setConnection(false);
+        if (!silent) showToast(status.msg || realtime.msg, "error");
         return;
     }
+    setConnection(status.ok ? Boolean(status.payload.data.online) : false);
 
-    const payload = await requestJson("/data/history", {
+    if (status.ok) applyStatus(status.payload.data);
+    if (realtime.ok) applyRealtime(realtime.payload.data, realtime.payload.meta?.alerts || []);
+    else applyRealtime(null, []);
+    if (threshold.ok) applyThreshold(threshold.payload.data);
+    if (thresholdHistory.ok) applyThresholdHistory(thresholdHistory.payload.data || []);
+    if (history.ok) applyHistory(history.payload.data?.rows || []);
+    if (summary.ok) applySummary(summary.payload.data);
+    if (alertHistory.ok) applyAlertHistory(alertHistory.payload.data || []);
+}
+
+async function refreshHistoryAndSummary() {
+    if (!state.selectedDeviceId) return;
+    const [history, summary, status] = await Promise.all([
+        apiGet("/data/history", { device_id: state.selectedDeviceId, hours: state.historyHours, limit: 600 }),
+        apiGet("/data/summary", { device_id: state.selectedDeviceId, hours: state.historyHours }),
+        apiGet("/device/status", { device_id: state.selectedDeviceId }),
+    ]);
+    if (history.ok) applyHistory(history.payload.data?.rows || []);
+    if (summary.ok) applySummary(summary.payload.data);
+    if (status.ok) applyStatus(status.payload.data);
+    document.getElementById("current-range-label").textContent = getRangeLabel(state.historyHours);
+}
+
+async function refreshAlertHistory() {
+    if (!state.selectedDeviceId) return;
+    const result = await apiGet("/alerts", {
         device_id: state.selectedDeviceId,
-        hours: state.historyHours,
-        limit: 600,
+        limit: 10,
+        status: state.alertStatusFilter,
     });
-    applyHistory(payload.data?.rows || []);
+    if (result.ok) applyAlertHistory(result.payload.data || []);
 }
 
-async function refreshSummary() {
-    if (!state.selectedDeviceId) {
-        return;
-    }
+/* ── 渲染：连接状态 / 横幅 ─────────────────── */
 
-    const [summaryPayload, statusPayload, alertHistoryPayload] = await Promise.all([
-        requestJson("/data/summary", { device_id: state.selectedDeviceId, hours: state.historyHours }),
-        requestJson("/device/status", { device_id: state.selectedDeviceId }),
-        requestJson("/alerts", { device_id: state.selectedDeviceId, limit: 10, status: "all" }),
-    ]);
-
-    applySummary(summaryPayload.data);
-    applyStatus(statusPayload.data);
-    applyAlertHistory(alertHistoryPayload.data || []);
+function setConnection(online) {
+    const pill = document.getElementById("conn-pill");
+    const dot = document.getElementById("conn-dot");
+    pill.textContent = online ? "设备在线" : (state.selectedDeviceId ? "设备离线" : "无设备");
+    pill.classList.toggle("is-online", online);
+    pill.classList.toggle("is-offline", !online && Boolean(state.selectedDeviceId));
+    dot.className = `dot ${online ? "dot-live" : "dot-off"}`;
 }
 
 function applyStatus(data) {
-    const alertCount = data.active_alert_count || 0;
-    const device = data.device || null;
-    const isOnline = data.online;
-
-    document.getElementById("device-status").textContent = isOnline ? "在线" : "离线";
-    document.getElementById("device-status-detail").textContent = isOnline
-        ? `最近 ${data.seconds_since_last_upload} 秒内有上报`
-        : `已超过 ${data.seconds_since_last_upload} 秒未上报`;
     document.getElementById("last-upload-time").textContent = data.last_upload_time || "--";
-    document.getElementById("device-label").textContent = device
-        ? `${device.display_name || device.device_id} / ${device.device_id}`
-        : "暂无设备";
-    document.getElementById("active-alert-count").textContent = String(alertCount);
-    document.getElementById("active-alert-summary").textContent = alertCount
-        ? `当前有 ${alertCount} 条告警`
-        : "暂无告警";
     document.getElementById("sample-count").textContent = String(data.sample_count || 0);
-    document.getElementById("current-range-label").textContent = `当前图表范围: ${getRangeLabel(state.historyHours)}`;
+    document.getElementById("current-range-label").textContent = getRangeLabel(state.historyHours);
 
-    renderDeviceProfile(device);
-    renderActiveAlerts(data.alerts || []);
+    const alerts = data.alerts || [];
+    renderHeroBadges(data.online, alerts);
+    renderActiveAlerts(alerts);
+
+    const badge = document.getElementById("active-alert-count");
+    badge.textContent = String(data.active_alert_count || 0);
+    badge.classList.toggle("has-alert", Boolean(data.active_alert_count));
+
+    renderDeviceProfile(data.device || null);
 }
 
-function applyRealtime(data, alerts) {
-    document.getElementById("soil-humidity-value").textContent = `${formatNumber(data.soil_humidity)}%`;
-    document.getElementById("env-temp-value").textContent = `${formatNumber(data.env_temperature)}℃`;
-    document.getElementById("env-humidity-value").textContent = `${formatNumber(data.env_humidity)}%`;
-    document.getElementById("brightness-value").textContent = `${formatInteger(data.brightness)}%`;
+function renderHeroBadges(online, alerts) {
+    const box = document.getElementById("hero-badges");
+    const badges = [];
+    badges.push(online
+        ? `<span class="badge"><span class="dot dot-live"></span>设备在线</span>`
+        : `<span class="badge is-alert"><span class="dot dot-off"></span>设备离线</span>`);
+    if (alerts.length) {
+        badges.push(`<span class="badge is-alert">⚠ ${alerts.length} 项指标越限</span>`);
+    } else {
+        badges.push(`<span class="badge"><span class="dot dot-live"></span>各项指标正常</span>`);
+    }
+    box.innerHTML = badges.join("");
+}
 
-    const activeMetrics = new Set(alerts.map((item) => item.metric));
-    document.querySelectorAll(".metric-card").forEach((card) => {
-        card.classList.toggle("is-alert", activeMetrics.has(card.dataset.metric));
+/* ── 渲染：实时指标 ────────────────────────── */
+
+function applyRealtime(data, alerts) {
+    const alertMap = new Map(alerts.map((item) => [item.metric, item]));
+
+    METRICS.forEach((metric) => {
+        const card = document.getElementById(`metric-card-${metric.key}`);
+        const stateTag = document.getElementById(`metric-state-${metric.key}`);
+        const alert = alertMap.get(metric.key);
+
+        if (!data) {
+            card.classList.remove("is-alert");
+            stateTag.textContent = "--";
+            stateTag.className = "metric-state";
+            document.getElementById(`value-${metric.key}`).textContent = "--";
+            document.getElementById(`gauge-num-${metric.key}`).textContent = "--";
+            setGauge(metric.key, 0);
+            return;
+        }
+
+        const value = Number(data[metric.key]);
+        const text = Number.isFinite(value) ? value.toFixed(metric.decimals) : "--";
+
+        card.classList.toggle("is-alert", Boolean(alert));
+        stateTag.textContent = alert ? "越限" : "正常";
+        stateTag.className = `metric-state${alert ? "" : " is-ok"}`;
+
+        document.getElementById(`value-${metric.key}`).textContent = text;
+        document.getElementById(`gauge-num-${metric.key}`).textContent = text;
+        setGauge(metric.key, Number.isFinite(value) ? Math.min(1, Math.max(0, value / metric.gaugeMax)) : 0);
     });
 }
 
+function setGauge(key, ratio) {
+    const ring = document.getElementById(`gauge-${key}`);
+    ring.style.strokeDashoffset = (GAUGE_C * (1 - ratio)).toFixed(1);
+}
+
 function applyThreshold(threshold) {
+    state.threshold = threshold;
+
     document.getElementById("soil-min").value = threshold.soil_humidity_min;
     document.getElementById("soil-max").value = threshold.soil_humidity_max;
     document.getElementById("temp-min").value = threshold.env_temp_min;
@@ -254,126 +449,251 @@ function applyThreshold(threshold) {
     document.getElementById("humidity-max").value = threshold.env_humidity_max;
     document.getElementById("brightness-min").value = threshold.brightness_min;
 
-    document.getElementById("soil-threshold-desc").textContent = `阈值: ${threshold.soil_humidity_min} ~ ${threshold.soil_humidity_max}%`;
-    document.getElementById("temp-threshold-desc").textContent = `阈值: ${threshold.env_temp_min} ~ ${threshold.env_temp_max}°C`;
-    document.getElementById("humidity-threshold-desc").textContent = `阈值: ${threshold.env_humidity_min} ~ ${threshold.env_humidity_max}%`;
-    document.getElementById("brightness-threshold-desc").textContent = `补光阈值: ≤ ${threshold.brightness_min}%`;
-    document.getElementById("threshold-updated-time").textContent = `最近阈值更新时间: ${threshold.updated_time || "--"}`;
+    document.getElementById("thr-desc-soil_humidity").textContent = `阈值: ${threshold.soil_humidity_min} ~ ${threshold.soil_humidity_max}%`;
+    document.getElementById("thr-desc-env_temperature").textContent = `阈值: ${threshold.env_temp_min} ~ ${threshold.env_temp_max}°C`;
+    document.getElementById("thr-desc-env_humidity").textContent = `阈值: ${threshold.env_humidity_min} ~ ${threshold.env_humidity_max}%`;
+    document.getElementById("thr-desc-brightness").textContent = `补光阈值: ≤ ${threshold.brightness_min}%`;
+
+    document.getElementById("threshold-updated-time").textContent = `最近更新: ${threshold.updated_time || "--"}`;
+
+    renderThresholdBars(latestValues());
+    renderChart();
 }
 
-function applyThresholdHistory(rows) {
-    const container = document.getElementById("threshold-history-list");
-    if (!rows.length) {
-        container.className = "history-list empty-state";
-        container.textContent = "暂无阈值记录";
+function latestValues() {
+    const last = state.historyRows[state.historyRows.length - 1];
+    return last || null;
+}
+
+function renderThresholdBars(data) {
+    const ranges = {
+        soil_humidity: state.threshold ? [state.threshold.soil_humidity_min, state.threshold.soil_humidity_max] : null,
+        env_temperature: state.threshold ? [state.threshold.env_temp_min, state.threshold.env_temp_max] : null,
+        env_humidity: state.threshold ? [state.threshold.env_humidity_min, state.threshold.env_humidity_max] : null,
+        brightness: state.threshold ? [0, state.threshold.brightness_min] : null,
+    };
+
+    METRICS.forEach((metric) => {
+        const zone = document.getElementById(`thr-zone-${metric.key}`);
+        const cursor = document.getElementById(`thr-cursor-${metric.key}`);
+        const range = ranges[metric.key];
+
+        if (!range) {
+            zone.style.display = "none";
+            cursor.style.display = "none";
+            return;
+        }
+
+        const scale = metric.gaugeMax;
+        zone.style.display = "block";
+        zone.style.left = `${(range[0] / scale) * 100}%`;
+        zone.style.width = `${((range[1] - range[0]) / scale) * 100}%`;
+        zone.style.background = metric.color;
+
+        const value = data ? Number(data[metric.key]) : NaN;
+        if (Number.isFinite(value)) {
+            cursor.style.display = "block";
+            cursor.style.left = `${Math.min(100, Math.max(0, (value / scale) * 100))}%`;
+        } else {
+            cursor.style.display = "none";
+        }
+    });
+}
+
+/* ── 渲染：迷你趋势线 ──────────────────────── */
+
+function renderSparklines() {
+    METRICS.forEach((metric) => {
+        const svg = document.getElementById(`spark-${metric.key}`);
+        const points = state.historyRows.slice(-48).map((row) => Number(row[metric.key])).filter(Number.isFinite);
+
+        if (points.length < 2) {
+            svg.setAttribute("hidden", "");
+            return;
+        }
+
+        svg.removeAttribute("hidden");
+        const min = Math.min(...points);
+        const max = Math.max(...points);
+        const span = max - min || 1;
+        const step = 100 / (points.length - 1);
+
+        const coords = points.map((value, index) => [
+            (index * step).toFixed(2),
+            (28 - ((value - min) / span) * 26 - 1).toFixed(2),
+        ]);
+
+        const line = coords.map((point) => point.join(",")).join(" ");
+        const area = `M0,30 L${coords.map((point) => point.join(",")).join(" L")} L100,30 Z`;
+
+        svg.innerHTML = `
+            <path class="spark-fill" d="${area}" fill="${metric.color}"></path>
+            <polyline points="${line}" stroke="${metric.color}"></polyline>
+        `;
+    });
+}
+
+/* ── 渲染：历史趋势主图 ────────────────────── */
+
+function initChart() {
+    if (!window.echarts) {
+        document.getElementById("history-chart").innerHTML =
+            '<div class="empty-state" style="margin-top:180px">图表组件加载失败，请检查网络后刷新页面</div>';
         return;
     }
-
-    container.className = "history-list";
-    container.innerHTML = rows.map((item) => `
-        <article class="history-item">
-            <strong>${item.updated_time || "--"}</strong>
-            <span>土壤湿度: ${item.soil_humidity_min} ~ ${item.soil_humidity_max}%</span>
-            <span>环境温度: ${item.env_temp_min} ~ ${item.env_temp_max}°C</span>
-            <span>环境湿度: ${item.env_humidity_min} ~ ${item.env_humidity_max}%</span>
-            <span>补光阈值: ≤ ${item.brightness_min}%</span>
-        </article>
-    `).join("");
+    state.chart = echarts.init(document.getElementById("history-chart"));
 }
 
-function applyHistory(rows) {
-    state.historyRows = rows;
+function renderChart() {
+    if (!state.chart) return;
+
+    const rows = state.historyRows;
     if (!rows.length) {
         state.chart.setOption({
+            backgroundColor: "transparent",
             title: {
                 text: "当前范围暂无历史数据",
                 left: "center",
                 top: "middle",
-                textStyle: { color: "#5d6f60", fontSize: 16, fontWeight: "normal" },
+                textStyle: { color: "#5c6f60", fontSize: 15, fontWeight: "normal" },
             },
             xAxis: { show: false },
-            yAxis: { show: false },
+            yAxis: [{ show: false }, { show: false }],
             series: [],
         }, true);
         return;
     }
 
     const xAxis = rows.map((item) => item.server_time);
-    const soilData = rows.map((item) => item.soil_humidity);
-    const tempData = rows.map((item) => item.env_temperature);
-    const humidityData = rows.map((item) => item.env_humidity);
-    const brightnessData = rows.map((item) => item.brightness);
+    const visible = METRICS.filter((metric) => !state.hiddenMetrics.has(metric.key));
+
+    const series = visible.map((metric) => {
+        const serie = {
+            name: metric.label,
+            type: "line",
+            smooth: true,
+            symbol: "none",
+            yAxisIndex: metric.axis,
+            lineStyle: { width: 2, color: metric.color },
+            itemStyle: { color: metric.color },
+            emphasis: { focus: "series" },
+            areaStyle: {
+                color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                    { offset: 0, color: hexA(metric.color, 0.22) },
+                    { offset: 1, color: hexA(metric.color, 0.01) },
+                ]),
+            },
+            data: rows.map((item) => item[metric.key]),
+        };
+
+        if (state.threshold) {
+            const lines = thresholdLines(metric);
+            if (lines.length) {
+                serie.markLine = {
+                    symbol: "none",
+                    silent: true,
+                    animation: false,
+                    data: lines,
+                };
+            }
+        }
+        return serie;
+    });
 
     state.chart.setOption({
-        animationDuration: 450,
-        color: ["#317ec1", "#c55444", "#1c88a6", "#b7771e"],
-        tooltip: { trigger: "axis" },
+        backgroundColor: "transparent",
+        animationDuration: 400,
+        tooltip: {
+            trigger: "axis",
+            backgroundColor: "rgba(16, 24, 19, 0.94)",
+            borderColor: "rgba(143, 227, 136, 0.2)",
+            textStyle: { color: "#e8f1e6", fontSize: 12 },
+            axisPointer: { lineStyle: { color: "rgba(143, 227, 136, 0.35)" } },
+        },
         legend: {
-            top: 0,
-            textStyle: { color: "#1f3025" },
+            show: false,
         },
-        grid: {
-            left: "4%",
-            right: "4%",
-            top: 52,
-            bottom: 70,
-            containLabel: true,
-        },
+        grid: { left: "3%", right: "3.5%", top: 44, bottom: 76, containLabel: true },
         dataZoom: [
             { type: "inside", start: 0, end: 100 },
-            { type: "slider", bottom: 20, height: 18 },
+            { type: "slider", bottom: 18, height: 20, borderColor: "rgba(143,227,136,0.15)", backgroundColor: "rgba(255,255,255,0.03)", fillerColor: "rgba(143,227,136,0.12)", textStyle: { color: "#5c6f60" } },
         ],
         xAxis: {
             type: "category",
             data: xAxis,
-            axisLabel: { color: "#5d6f60", rotate: 35 },
-            axisLine: { lineStyle: { color: "rgba(31, 48, 37, 0.18)" } },
+            boundaryGap: false,
+            axisLabel: { color: "#5c6f60", fontSize: 11, rotate: 30, fontFamily: "JetBrains Mono, monospace" },
+            axisLine: { lineStyle: { color: "rgba(143, 227, 136, 0.14)" } },
+            axisTick: { show: false },
         },
-        yAxis: {
-            type: "value",
-            axisLabel: { color: "#5d6f60" },
-            splitLine: { lineStyle: { color: "rgba(31, 48, 37, 0.08)" } },
-        },
-        series: [
-            { name: "土壤湿度", type: "line", smooth: true, symbol: "none", data: soilData },
-            { name: "环境温度", type: "line", smooth: true, symbol: "none", data: tempData },
-            { name: "环境湿度", type: "line", smooth: true, symbol: "none", data: humidityData },
-            { name: "光敏值", type: "line", smooth: true, symbol: "none", data: brightnessData },
+        yAxis: [
+            {
+                type: "value",
+                name: "%",
+                nameTextStyle: { color: "#5c6f60" },
+                min: 0,
+                max: 100,
+                axisLabel: { color: "#5c6f60", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
+                splitLine: { lineStyle: { color: "rgba(143, 227, 136, 0.07)" } },
+            },
+            {
+                type: "value",
+                name: "°C",
+                nameTextStyle: { color: "#5c6f60" },
+                scale: true,
+                axisLabel: { color: "#5c6f60", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
+                splitLine: { show: false },
+            },
         ],
+        series,
     }, true);
 }
+
+function thresholdLines(metric) {
+    const t = state.threshold;
+    const mk = (value, name) => ({
+        yAxis: value,
+        yAxisIndex: metric.axis,
+        lineStyle: { color: metric.color, type: "dashed", width: 1, opacity: 0.55 },
+        label: {
+            formatter: name,
+            position: "insideEndTop",
+            color: metric.color,
+            fontSize: 10,
+            opacity: 0.85,
+        },
+    });
+
+    switch (metric.key) {
+        case "soil_humidity":
+            return [mk(t.soil_humidity_min, "土壤下限"), mk(t.soil_humidity_max, "土壤上限")];
+        case "env_temperature":
+            return [mk(t.env_temp_min, "温度下限"), mk(t.env_temp_max, "温度上限")];
+        case "env_humidity":
+            return [mk(t.env_humidity_min, "湿度下限"), mk(t.env_humidity_max, "湿度上限")];
+        case "brightness":
+            return [mk(t.brightness_min, "补光阈值")];
+        default:
+            return [];
+    }
+}
+
+function applyHistory(rows) {
+    state.historyRows = rows;
+    renderChart();
+    renderSparklines();
+    renderThresholdBars(latestValues());
+}
+
+/* ── 渲染：统计 / 分析 ─────────────────────── */
 
 function applySummary(summary) {
     const metrics = summary.metrics || {};
 
-    setInsight(
-        "summary-temp",
-        "summary-temp-detail",
-        metrics.env_temperature,
-        "°C",
-        summary.trend?.env_temperature
-    );
-    setInsight(
-        "summary-humidity",
-        "summary-humidity-detail",
-        metrics.env_humidity,
-        "%",
-        summary.trend?.env_humidity
-    );
-    setInsight(
-        "summary-soil",
-        "summary-soil-detail",
-        metrics.soil_humidity,
-        "%",
-        summary.trend?.soil_humidity
-    );
-    setInsight(
-        "summary-brightness",
-        "summary-brightness-detail",
-        metrics.brightness,
-        "%",
-        summary.trend?.brightness
-    );
+    setInsight("summary-temp", metrics.env_temperature, "°C", summary.trend?.env_temperature);
+    setInsight("summary-humidity", metrics.env_humidity, "%", summary.trend?.env_humidity);
+    setInsight("summary-soil", metrics.soil_humidity, "%", summary.trend?.soil_humidity);
+    setInsight("summary-brightness", metrics.brightness, "%", summary.trend?.brightness);
 
     const analysisList = document.getElementById("analysis-list");
     if (!summary.sample_count) {
@@ -381,70 +701,125 @@ function applySummary(summary) {
         return;
     }
 
-    const items = [
-        buildAnalysisItem("环境温度", metrics.env_temperature, summary.trend?.env_temperature, "°C"),
-        buildAnalysisItem("环境湿度", metrics.env_humidity, summary.trend?.env_humidity, "%"),
-        buildAnalysisItem("土壤湿度", metrics.soil_humidity, summary.trend?.soil_humidity, "%"),
-        buildAnalysisItem("光敏值", metrics.brightness, summary.trend?.brightness, "%"),
-    ];
+    analysisList.innerHTML = METRICS.map((metric) => {
+        const item = metrics[metric.key];
+        const trend = summary.trend?.[metric.key];
+        return `
+            <article class="analysis-item">
+                <strong style="color:${metric.color}">${metric.label}</strong>
+                <span>平均值: ${item?.avg ?? "--"}${metric.unit}</span>
+                <span>最小 / 最大: ${item?.min ?? "--"}${metric.unit} / ${item?.max ?? "--"}${metric.unit}</span>
+                <span>最新值: ${item?.latest ?? "--"}${metric.unit}</span>
+                <span>趋势: ${formatTrendLabel(trend)}</span>
+            </article>
+        `;
+    }).join("");
+}
 
-    analysisList.className = "analysis-list";
-    analysisList.innerHTML = items.join("");
+function setInsight(id, metric, suffix, trend) {
+    const valueEl = document.getElementById(id);
+    const detailEl = document.getElementById(`${id}-detail`);
+
+    if (!metric) {
+        valueEl.textContent = "--";
+        detailEl.textContent = "等待统计数据";
+        return;
+    }
+
+    valueEl.textContent = `${metric.avg}${suffix}`;
+    detailEl.textContent = `范围 ${metric.min}${suffix} ~ ${metric.max}${suffix} · 趋势 ${formatTrendLabel(trend)}`;
+}
+
+/* ── 渲染：告警 ───────────────────────────── */
+
+function renderActiveAlerts(alerts) {
+    const container = document.getElementById("alert-list");
+    if (!alerts.length) {
+        container.innerHTML = '<div class="empty-state">暂无告警，作物生长状态良好</div>';
+        return;
+    }
+
+    const meta = Object.fromEntries(METRICS.map((metric) => [metric.key, metric]));
+    container.innerHTML = alerts.map((alert) => {
+        const metric = meta[alert.metric];
+        return `
+            <article class="alert-item">
+                <strong>${alert.message}</strong>
+                <span>当前值: ${alert.current}${metric?.unit || ""} ／ 阈值: ${alert.direction === "low" ? "低于" : "高于"} ${alert.threshold}${metric?.unit || ""}</span>
+            </article>
+        `;
+    }).join("");
 }
 
 function applyAlertHistory(rows) {
     const container = document.getElementById("alert-history-list");
     if (!rows.length) {
-        container.className = "history-list empty-state";
-        container.textContent = "暂无告警事件";
+        container.innerHTML = '<div class="empty-state">暂无告警事件</div>';
         return;
     }
 
-    container.className = "history-list";
-    container.innerHTML = rows.map((item) => `
-        <article class="history-item">
-            <strong>${item.message}</strong>
-            <span>状态: ${item.status === "active" ? "进行中" : "已恢复"}</span>
-            <span>开始时间: ${item.started_at || "--"}</span>
-            <span>结束时间: ${item.resolved_at || "未恢复"}</span>
-            <span>持续时长: ${formatDuration(item.duration_seconds)}</span>
-            <span>当前值 / 阈值: ${item.current_value} / ${item.threshold_value}</span>
-        </article>
-    `).join("");
+    const meta = Object.fromEntries(METRICS.map((metric) => [metric.key, metric]));
+    container.innerHTML = rows.map((item) => {
+        const metric = meta[item.metric] || { unit: "" };
+        const tag = item.status === "active"
+            ? '<span class="status-tag active">进行中</span>'
+            : '<span class="status-tag resolved">已恢复</span>';
+        return `
+            <article class="history-item">
+                <div class="row">
+                    <strong>${item.message}</strong>
+                    ${tag}
+                </div>
+                <div class="row"><span>当前值 / 阈值</span><span>${item.current_value}${metric.unit} / ${item.threshold_value}${metric.unit}（${item.direction === "low" ? "低于" : "高于"}）</span></div>
+                <div class="row"><span>开始时间</span><span>${item.started_at || "--"}</span></div>
+                <div class="row"><span>结束时间</span><span>${item.resolved_at || "未恢复"}</span></div>
+                <div class="row"><span>持续时长</span><span>${formatDuration(item.duration_seconds)}</span></div>
+            </article>
+        `;
+    }).join("");
 }
 
-function renderActiveAlerts(alerts) {
-    const container = document.getElementById("alert-list");
-    if (!alerts.length) {
-        container.className = "alert-list empty-state";
-        container.textContent = "暂无告警";
+/* ── 渲染：阈值历史 / 设备档案 ─────────────── */
+
+function applyThresholdHistory(rows) {
+    const container = document.getElementById("threshold-history-list");
+    if (!rows.length) {
+        container.innerHTML = '<div class="empty-state">暂无阈值记录</div>';
         return;
     }
 
-    container.className = "alert-list";
-    container.innerHTML = alerts.map((alert) => `
-        <article class="alert-item">
-            <strong>${alert.message}</strong>
-            <span>当前值: ${alert.current}</span>
-            <span>阈值: ${alert.direction === "low" ? "低于" : "高于"} ${alert.threshold}</span>
+    container.innerHTML = rows.map((item) => `
+        <article class="history-item">
+            <div class="row"><strong>${item.updated_time || "--"}</strong><span>v${rows.indexOf(item) + 1}</span></div>
+            <div class="row"><span>土壤湿度</span><span>${item.soil_humidity_min} ~ ${item.soil_humidity_max}%</span></div>
+            <div class="row"><span>环境温度</span><span>${item.env_temp_min} ~ ${item.env_temp_max}°C</span></div>
+            <div class="row"><span>环境湿度</span><span>${item.env_humidity_min} ~ ${item.env_humidity_max}%</span></div>
+            <div class="row"><span>补光阈值</span><span>≤ ${item.brightness_min}%</span></div>
         </article>
     `).join("");
 }
 
 function renderDeviceProfile(device) {
+    const meta = document.getElementById("device-meta");
+    document.getElementById("device-name").value = device?.display_name || "";
+    document.getElementById("device-location").value = device?.location || "";
+    document.getElementById("device-note").value = device?.note || "";
+    document.getElementById("device-enabled").checked = device ? Boolean(device.enabled) : true;
+
     if (!device) {
-        document.getElementById("device-name").value = "";
-        document.getElementById("device-location").value = "";
-        document.getElementById("device-note").value = "";
-        document.getElementById("device-enabled").checked = true;
+        meta.innerHTML = "";
         return;
     }
 
-    document.getElementById("device-name").value = device.display_name || device.device_id;
-    document.getElementById("device-location").value = device.location || "";
-    document.getElementById("device-note").value = device.note || "";
-    document.getElementById("device-enabled").checked = Boolean(device.enabled);
+    meta.innerHTML = `
+        <div class="meta-cell"><span>设备 ID</span><strong>${device.device_id}</strong></div>
+        <div class="meta-cell"><span>最后上报</span><strong>${device.last_upload_time || "--"}</strong></div>
+        <div class="meta-cell"><span>累计样本</span><strong>${device.sample_count ?? 0}</strong></div>
+        <div class="meta-cell"><span>档案更新</span><strong>${device.updated_at || "--"}</strong></div>
+    `;
 }
+
+/* ── 写操作 ───────────────────────────────── */
 
 async function updateThreshold() {
     const payload = {
@@ -457,6 +832,10 @@ async function updateThreshold() {
         brightness_min: Number.parseInt(document.getElementById("brightness-min").value, 10),
     };
 
+    if (Object.values(payload).some((value) => !Number.isFinite(value))) {
+        showToast("请完整填写所有阈值（数字）", "error");
+        return;
+    }
     if (payload.soil_humidity_min >= payload.soil_humidity_max) {
         showToast("土壤湿度最小值必须小于最大值", "error");
         return;
@@ -469,28 +848,20 @@ async function updateThreshold() {
         showToast("环境湿度最小值必须小于最大值", "error");
         return;
     }
-
-    if (!isPercentRange(payload.soil_humidity_min, payload.soil_humidity_max)) {
-        showToast("土壤湿度阈值必须在 0 到 100 之间", "error");
-        return;
-    }
-    if (!isPercentRange(payload.env_humidity_min, payload.env_humidity_max)) {
-        showToast("空气湿度阈值必须在 0 到 100 之间", "error");
-        return;
-    }
-    if (!isPercentValue(payload.brightness_min)) {
-        showToast("光敏补光阈值必须在 0 到 100 之间", "error");
+    if (!isPercentRange(payload.soil_humidity_min, payload.soil_humidity_max)
+        || !isPercentRange(payload.env_humidity_min, payload.env_humidity_max)
+        || !isPercentValue(payload.brightness_min)) {
+        showToast("百分比类阈值必须在 0 到 100 之间", "error");
         return;
     }
 
-    await requestJson("/threshold/update", {}, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-    });
-
-    await refreshDashboard();
-    showToast("阈值更新成功");
+    try {
+        await apiSend("/threshold/update", "POST", payload);
+        await refreshDashboard({ silent: true });
+        showToast("阈值更新成功");
+    } catch (error) {
+        showToast(error.message, "error");
+    }
 }
 
 async function updateDeviceProfile() {
@@ -506,16 +877,17 @@ async function updateDeviceProfile() {
         enabled: document.getElementById("device-enabled").checked,
     };
 
-    await requestJson(`/devices/${encodeURIComponent(state.selectedDeviceId)}`, {}, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-    });
-
-    await loadDevices();
-    await refreshDashboard();
-    showToast("设备档案已更新");
+    try {
+        await apiSend(`/devices/${encodeURIComponent(state.selectedDeviceId)}`, "PUT", payload);
+        await loadDevices();
+        await refreshDashboard({ silent: true });
+        showToast("设备档案已更新");
+    } catch (error) {
+        showToast(error.message, "error");
+    }
 }
+
+/* ── CSV 导出 ─────────────────────────────── */
 
 function exportHistoryCsv() {
     if (!state.historyRows.length) {
@@ -523,26 +895,15 @@ function exportHistoryCsv() {
         return;
     }
 
-    const headers = [
-        "server_time",
-        "device_id",
-        "soil_humidity",
-        "env_temperature",
-        "env_humidity",
-        "brightness",
-        "timestamp",
-    ];
-
+    const headers = ["server_time", "device_id", "soil_humidity", "env_temperature", "env_humidity", "brightness", "timestamp"];
     const lines = [
         headers.join(","),
         ...state.historyRows.map((row) => headers.map((key) => row[key]).join(",")),
     ];
 
-    const csvContent = `\uFEFF${lines.join("\n")}`;
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob([`﻿${lines.join("\n")}`], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
-
     anchor.href = url;
     anchor.download = `history-${state.selectedDeviceId || "device"}-${Date.now()}.csv`;
     document.body.appendChild(anchor);
@@ -553,39 +914,71 @@ function exportHistoryCsv() {
     showToast("历史数据已导出");
 }
 
+/* ── 自动刷新 / 时钟 / 工具 ────────────────── */
+
 function scheduleAutoRefresh() {
     if (state.refreshTimer) {
         clearInterval(state.refreshTimer);
         state.refreshTimer = null;
     }
+    restartProgress();
 
-    if (!state.refreshIntervalMs) {
-        return;
-    }
+    if (!state.refreshIntervalMs) return;
 
     state.refreshTimer = window.setInterval(async () => {
-        try {
-            await refreshDashboard();
-        } catch (error) {
-            console.error(error);
-            showToast(error.message || "自动刷新失败", "error");
-        }
+        await refreshDashboard({ silent: true });
+        restartProgress();
     }, state.refreshIntervalMs);
 }
 
+function restartProgress() {
+    const bar = document.getElementById("refresh-progress");
+    bar.classList.remove("is-running");
+    bar.style.transition = "none";
+    bar.style.width = "0";
+
+    if (!state.refreshIntervalMs) return;
+
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+            bar.style.transition = `width ${state.refreshIntervalMs}ms linear`;
+            bar.style.width = "100%";
+            bar.classList.add("is-running");
+        });
+    });
+}
+
+function startClock() {
+    const tick = () => {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        document.getElementById("clock-time").textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+        document.getElementById("clock-date").textContent =
+            `${now.getFullYear()}年${pad(now.getMonth() + 1)}月${pad(now.getDate())}日 周${"日一二三四五六"[now.getDay()]}`;
+    };
+    tick();
+    window.setInterval(tick, 1000);
+}
+
 function renderEmptyDashboard() {
-    document.getElementById("device-status").textContent = "--";
-    document.getElementById("device-status-detail").textContent = "暂无设备";
+    setConnection(false);
     document.getElementById("last-upload-time").textContent = "--";
-    document.getElementById("device-label").textContent = "暂无设备";
-    document.getElementById("active-alert-count").textContent = "0";
-    document.getElementById("active-alert-summary").textContent = "暂无告警";
     document.getElementById("sample-count").textContent = "0";
-    document.getElementById("current-range-label").textContent = `当前图表范围: ${getRangeLabel(state.historyHours)}`;
+    document.getElementById("current-range-label").textContent = getRangeLabel(state.historyHours);
+    document.getElementById("hero-badges").innerHTML = '<span class="badge">等待设备接入</span>';
+    document.getElementById("active-alert-count").textContent = "0";
+    document.getElementById("active-alert-count").classList.remove("has-alert");
+    document.getElementById("alert-list").innerHTML = '<div class="empty-state">暂无告警</div>';
+    document.getElementById("alert-history-list").innerHTML = '<div class="empty-state">暂无告警事件</div>';
+    document.getElementById("threshold-history-list").innerHTML = '<div class="empty-state">暂无阈值记录</div>';
+    document.getElementById("analysis-list").innerHTML = '<div class="empty-state">等待统计分析</div>';
     renderDeviceProfile(null);
-    renderActiveAlerts([]);
-    applyAlertHistory([]);
+    applyRealtime(null, []);
     applyHistory([]);
+    ["summary-temp", "summary-humidity", "summary-soil", "summary-brightness"].forEach((id) => {
+        document.getElementById(id).textContent = "--";
+        document.getElementById(`${id}-detail`).textContent = "等待统计数据";
+    });
 }
 
 function setRangeButtonState(hours) {
@@ -594,39 +987,10 @@ function setRangeButtonState(hours) {
     });
 }
 
-function setInsight(valueId, detailId, metric, suffix, trend) {
-    if (!metric) {
-        document.getElementById(valueId).textContent = "--";
-        document.getElementById(detailId).textContent = "等待统计数据";
-        return;
-    }
-
-    document.getElementById(valueId).textContent = `${metric.avg}${suffix}`;
-    document.getElementById(detailId).textContent = `范围 ${metric.min}${suffix} ~ ${metric.max}${suffix} / 趋势 ${formatTrendLabel(trend)}`;
-}
-
-function buildAnalysisItem(label, metric, trend, suffix) {
-    return `
-        <article class="analysis-item">
-            <strong>${label}</strong>
-            <span>平均值: ${metric?.avg ?? "--"}${suffix}</span>
-            <span>最小值 / 最大值: ${metric?.min ?? "--"}${suffix} / ${metric?.max ?? "--"}${suffix}</span>
-            <span>最新值: ${metric?.latest ?? "--"}${suffix}</span>
-            <span>趋势判断: ${formatTrendLabel(trend)}</span>
-        </article>
-    `;
-}
-
 function formatTrendLabel(trend) {
-    if (!trend) {
-        return "无数据";
-    }
-    if (trend.label === "rising") {
-        return `上升 (${trend.delta})`;
-    }
-    if (trend.label === "falling") {
-        return `下降 (${trend.delta})`;
-    }
+    if (!trend) return "无数据";
+    if (trend.label === "rising") return `上升 (${trend.delta})`;
+    if (trend.label === "falling") return `下降 (${trend.delta})`;
     return `稳定 (${trend.delta})`;
 }
 
@@ -638,22 +1002,11 @@ function isPercentRange(min, max) {
     return isPercentValue(min) && isPercentValue(max);
 }
 
-function formatNumber(value) {
-    return Number.parseFloat(value).toFixed(1);
-}
-
-function formatInteger(value) {
-    return Number.parseInt(value, 10).toString();
-}
-
 function formatDuration(seconds) {
     const value = Number.parseInt(seconds, 10);
-    if (value < 60) {
-        return `${value} 秒`;
-    }
-    if (value < 3600) {
-        return `${Math.floor(value / 60)} 分 ${value % 60} 秒`;
-    }
+    if (!Number.isFinite(value) || value < 0) return "--";
+    if (value < 60) return `${value} 秒`;
+    if (value < 3600) return `${Math.floor(value / 60)} 分 ${value % 60} 秒`;
     return `${Math.floor(value / 3600)} 小时 ${Math.floor((value % 3600) / 60)} 分`;
 }
 
@@ -661,7 +1014,15 @@ function getRangeLabel(hours) {
     if (hours === 1) return "近 1 小时";
     if (hours === 24) return "近 24 小时";
     if (hours === 168) return "近 7 天";
-    return `${hours} 小时`;
+    return `近 ${hours} 小时`;
+}
+
+function hexA(hex, alpha) {
+    const value = hex.replace("#", "");
+    const r = Number.parseInt(value.slice(0, 2), 16);
+    const g = Number.parseInt(value.slice(2, 4), 16);
+    const b = Number.parseInt(value.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 function showToast(message, type = "success") {
@@ -669,10 +1030,7 @@ function showToast(message, type = "success") {
     toast.textContent = message;
     toast.className = `toast is-visible${type === "error" ? " is-error" : ""}`;
 
-    if (state.toastTimer) {
-        clearTimeout(state.toastTimer);
-    }
-
+    if (state.toastTimer) clearTimeout(state.toastTimer);
     state.toastTimer = window.setTimeout(() => {
         toast.className = "toast";
     }, 2800);

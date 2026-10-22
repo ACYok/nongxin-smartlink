@@ -4,7 +4,7 @@ from flask_cors import CORS
 from blueprints import register_blueprints
 from config import Config, DEBUG, FLASK_PORT
 from extensions import db
-from models import AlertEvent, Device, SensorData, Threshold  # noqa: F401  确保建表前模型已注册
+from models import AlertEvent, Device, SensorData, Threshold, User  # noqa: F401  确保建表前模型已注册
 
 
 def create_app():

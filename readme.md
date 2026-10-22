@@ -53,16 +53,19 @@ nongxin-smartlink/
 │   ├── app.py                #   应用入口（create_app 工厂 + 启动）
 │   ├── config.py             #   配置类（读取 .env）
 │   ├── extensions.py         #   Flask-SQLAlchemy 扩展实例
-│   ├── models/               #   数据模型：sensor_data / threshold / device / alert_event
-│   ├── blueprints/           #   路由蓝图：upload / threshold / device / alert / data
+│   ├── models/               #   数据模型：sensor_data / threshold / device / alert_event / user
+│   ├── blueprints/           #   路由蓝图：upload / threshold / device / alert / data / auth
 │   ├── utils/                #   工具函数：time_utils / validators / serializers / queries / alerts
-│   └── .env.example          #   环境变量示例（MySQL / Flask 配置）
-├── frontend/                 # 前端控制台
+│   └── .env.example          #   环境变量示例（MySQL / Flask / 登录密钥配置）
+├── frontend/                 # 前端
+│   ├── login.html            #   登录 / 注册页（左侧品牌区 + 右侧表单切换）
 │   ├── index.html            #   单页控制台结构
 │   ├── css/
-│   │   └── style.css         #   样式表
+│   │   ├── style.css         #   控制台样式表
+│   │   └── auth.css          #   登录页样式表
 │   └── js/
-│       └── main.js           #   数据请求与渲染逻辑
+│       ├── main.js           #   控制台数据请求与渲染逻辑
+│       └── auth.js           #   登录 / 注册请求与登录门控
 ├── hardware/                 # 硬件端
 │   └── nzxl/
 │       └── nzxl.ino          #   ESP32 固件（Arduino 工程）
@@ -97,18 +100,20 @@ cp .env.example .env   # 填入 MySQL 用户名 / 密码 / 主机 / 端口
 python app.py
 ```
 
-后端默认监听 `0.0.0.0:5000`，首次启动会自动通过 `db.create_all()` 建表（若数据库为空）。
+后端默认监听 `0.0.0.0:5000`，首次启动会自动通过 `db.create_all()` 补齐缺失的表（含 `users`）。
 
-### 3. 打开前端控制台
+### 3. 打开前端
 
-直接用浏览器打开 `frontend/index.html`，或通过任意静态服务器托管：
+通过任意静态服务器托管 `frontend` 目录：
 
 ```bash
 cd frontend
 python -m http.server 8000   # 访问 http://127.0.0.1:8000
 ```
 
-> 前端默认请求 `http://127.0.0.1:5000/api`，如后端部署在其他地址，请修改 `frontend/js/main.js` 中的 `BASE_URL`。
+浏览器打开 `http://127.0.0.1:8000` 会进入登录页，首次使用请先点「注 册」创建账号，注册成功后自动进入控制台。
+
+> 前端默认请求 `http://127.0.0.1:5000/api`，如后端部署在其他地址，请修改 `frontend/js/main.js` 中的 `BASE_URL` 与 `frontend/js/auth.js` 中的 `AUTH_API_BASE`。
 
 ### 4. 烧录硬件固件
 
@@ -158,6 +163,7 @@ python -m http.server 8000   # 访问 http://127.0.0.1:8000
 | `thresholds` | 阈值配置（历史版本可追溯） | 土壤湿度/温度/湿度上下限、`brightness_min`、`updated_time` |
 | `devices` | 设备档案 | `device_id`、`display_name`、`location`、`note`、`enabled` |
 | `alert_events` | 告警事件 | `metric`、`direction`、`message`、`current_value`、`threshold_value`、`status`、`started_at`/`resolved_at` |
+| `users` | 登录账号 | `username`（唯一）、`password_hash`、`created_at`、`last_login_at` |
 
 告警判定规则（后端 `build_alerts`）：
 
@@ -170,11 +176,39 @@ python -m http.server 8000   # 访问 http://127.0.0.1:8000
 
 ---
 
-## 七、技术栈（暂时）
+## 七、登录与注册
+
+前端入口为 `frontend/login.html`，采用左右分屏布局：左侧为品牌与系统介绍，右侧卡片内通过「登 录 / 注 册」两个按钮切换表单内容。未登录访问 `index.html` 会被自动重定向回登录页。
+
+账号数据存储于 MySQL `users` 表，密码使用 Werkzeug `generate_password_hash` 哈希后保存，登录成功后由后端签发有效期 7 天的签名 token。
+
+| 接口 | 方法 | 说明 |
+| --- | --- | --- |
+| `/api/auth/register` | POST | 注册，body `{username, password}`，用户名 3~20 位字母/数字/下划线，密码 ≥ 6 位 |
+| `/api/auth/login` | POST | 登录，body `{username, password}` |
+| `/api/auth/me` | GET | 校验 token，需请求头 `X-Auth-Token` |
+
+注册/登录取值成功的返回结构：
+
+```json
+{
+  "status": "success",
+  "msg": "登录成功",
+  "data": { "username": "farmer01", "token": "xxxxx.yyyyy.zzzzz" }
+}
+```
+
+前端将 `data.token` 存入 `localStorage` 的 `agri_iot_auth_token`，用户名存入 `agri_iot_session`；点击顶栏退出按钮会同时清除两者并返回登录页。
+
+> `SECRET_KEY` 用于 token 签名，可在 `backend/.env` 中配置；留空时使用内置开发密钥，正式部署建议改为随机长字符串。
+
+---
+
+## 八、技术栈（暂时）
 
 | 层 | 技术 |
 | --- | --- |
 | 硬件 | ESP32（Arduino）、DHT11、OLED SSD1306、土壤/光照传感器 |
-| 后端 | Python、Flask、Flask-SQLAlchemy、PyMySQL、Flask-CORS |
+| 后端 | Python、Flask、Flask-SQLAlchemy、PyMySQL、Flask-CORS、Werkzeug（密码哈希）、itsdangerous（登录 token） |
 | 数据库 | MySQL 8.x |
 | 前端 | HTML5、CSS3、原生 JavaScript、Apache ECharts 5 |
