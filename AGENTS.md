@@ -1,0 +1,87 @@
+# AGENTS.md
+
+This file provides guidance to all AI assistants when working with code in this repository.
+
+## 项目概览
+
+「农芯智联」（Nongxin SmartLink）是一套农业物联网监测系统，端到端由三部分组成：
+
+- **硬件** `hardware/nzxl/nzxl.ino` — ESP32（Arduino）终端，采集土壤湿度/温湿度/光照，WiFi 上报数据
+- **后端** `backend/` — Flask 应用（应用工厂 + 蓝图分层），持久化到 MySQL 并生成告警
+- **前端** `frontend/` — 纯 HTML/CSS/原生 JS + ECharts 5 的控制台（无构建系统）
+
+数据链路：ESP32 `POST /api/esp32/upload` → Flask 校验并入库 `sensor_data` → 依据 `thresholds` 生成/解除 `alert_events` → 前端通过 REST API 拉取并渲染。
+
+## 常用命令
+
+```bash
+# 数据库（MySQL）
+mysql -u root -p -e "CREATE DATABASE agri_iot CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+mysql -u root -p agri_iot < database/agri_iot.sql
+
+# 后端
+cd backend
+pip install -r requirements.txt
+cp .env.example .env    # 填写 MYSQL_USER / MYSQL_PASSWORD / MYSQL_HOST / MYSQL_PORT
+python app.py           # 监听 0.0.0.0:5000，首次启动自动 db.create_all() 补齐缺失表
+
+# 前端（静态服务器托管 frontend 目录）
+cd frontend
+python -m http.server 8000   # 访问 http://127.0.0.1:8000
+```
+
+硬件固件用 Arduino IDE 打开 `hardware/nzxl/nzxl.ino` 编译烧录（依赖 DHT sensor library、Adafruit GFX/SSD1306、ArduinoJson），烧录前在 `nzxl.ino` 顶部修改 WiFi `ssid`/`password`、`BACKEND_IP`/`BACKEND_PORT`、`deviceId`。
+
+**没有测试套件、linter 或 CI 配置**（无 package.json / pyproject.toml / pytest）。改动后靠手动启动后端 + 打开前端验证。
+
+## 后端架构
+
+采用 Flask **应用工厂**模式，入口 [backend/app.py](backend/app.py) 的 `create_app()` 完成：加载配置 → `CORS` → `db.init_app` → `register_blueprints` → `db.create_all()`。注意 `app.py` 在模块级就执行了 `app = create_app()`，并在 `create_app` 内 `db.create_all()`，因此**导入 `app` 模块即会建表**；模型需在 `models/__init__.py` 中导出（`app.py` 顶部 `# noqa: F401` 导入即为此）。
+
+分层结构：
+
+- **`config.py`** — 用 `python-dotenv` 读取 `.env`，拼出 `SQLALCHEMY_DATABASE_URI`（mysql+pymysql）。同时暴露 `ADMIN_TOKEN`、`SECRET_KEY`、`FLASK_PORT`、`DEBUG`。
+- **`extensions.py`** — 唯一的 `db = SQLAlchemy()` 实例，避免循环导入。
+- **`models/`** — 5 张表：`SensorData`、`Threshold`、`Device`、`AlertEvent`、`User`。均在 `__init__.py` 导出。
+- **`blueprints/`** — 每个资源一个蓝图，`url_prefix="/api"`，在 `blueprints/__init__.py` 的 `register_blueprints` 中统一注册：`upload` / `threshold` / `device` / `alert` / `data` / `auth`。
+- **`utils/`** — 纯函数层：`alerts`（阈值判定 + 告警同步）、`queries`（查询构造与聚合）、`serializers`（模型→dict，统一做百分数 clamp 与 `format_dt`）、`validators`（校验 + `require_admin_token`）、`time_utils`（`format_dt`/`parse_dt`）。
+
+蓝图只做路由编排（取参 → 调 utils → 序列化返回），业务逻辑都下沉到 `utils/`。所有接口统一返回 `{"status": "success"|"error", "msg"|"data": ...}` 结构。
+
+## 关键机制（跨文件才能看全）
+
+### 阈值是「追加式」而非覆盖
+
+`POST /api/threshold/update` 每次**新增**一条 `Threshold` 记录（不更新旧行），`utils/queries.py` 的 `get_latest_threshold()` 取 `id.desc()` 第一条作为当前生效阈值。因此 `thresholds` 表保留完整变更历史，前端「阈值变更历史」面板读 `/api/threshold/history`。写阈值要求 `min < max` 且百分数字段在 0–100 内。
+
+### 告警的生成与「解除」都在上传路径内完成
+
+`utils/alerts.py` 的两个函数配合：
+
+- `build_alerts(sensor_row, threshold)` — 纯计算，返回当前采样点违反阈值的告警字典列表（土壤湿度/温度/湿度的上下限，光敏值 `<= brightness_min`）。
+- `sync_alert_events(device_id, active_alerts, observed_at)` — 与 `alert_events` 表中该设备所有 `status="active"` 的记录按 `metric` 对账：仍在告警则更新 `current_value`/`last_seen_at`；新告警则插入 active 记录；已消失的告警置为 `resolved` 并写 `resolved_at`。
+
+告警持久化只发生在 ESP32 上报时（`upload.py` 内 `db.session.commit()` 之前）；`/api/data/realtime`、`/api/device/status` 等只读接口里的 `build_alerts` 是即时计算、**不落库**。
+
+### 两套独立的 token（易混淆）
+
+| 用途 | 存储 key（localStorage） | 请求头 | 来源 | 保护范围 |
+| --- | --- | --- | --- | --- |
+| 登录鉴权 | `agri_iot_auth_token`（`auth.js` 的 `AUTH_TOKEN_KEY`） | `X-Auth-Token` | `POST /api/auth/login|register` 返回 | 仅 `/api/auth/me` 校验 |
+| 管理员写操作 | `agri_iot_admin_token`（`main.js` 的 `TOKEN_STORAGE_KEY`） | `X-Admin-Token` | 后端 `.env` 的 `ADMIN_TOKEN` | 阈值更新、设备档案更新 |
+
+登录 token 用 `itsdangerous.URLSafeTimedSerializer`（`SECRET_KEY` 签名、7 天有效期、salt `"agri-iot-auth"`）签发。管理员 token 是明文字符串比对，由 `utils/validators.py` 的 `require_admin_token()` 校验（`ADMIN_TOKEN` 为空则跳过校验，即不设防）。前端 `main.js` 的 `authHeaders()` 会把 admin token 附加到**所有**请求头，但只有写接口会校验。
+
+## 前端要点
+
+- 纯静态，无构建/打包。控制台结构在 `frontend/index.html`，登录页 `frontend/login.html`，逻辑集中在 [frontend/js/main.js](frontend/js/main.js)（42KB 单文件，含设备选择、指标卡、ECharts 趋势图、告警面板、阈值/设备管理）与 `frontend/js/auth.js`。
+- 后端地址是**硬编码**的两处常量：`auth.js` 的 `AUTH_API_BASE` 和 `main.js` 的 `BASE_URL`，默认 `http://127.0.0.1:5000/api`。换后端地址需同时改这两处。
+- `main.js` 顶部 `METRICS` 数组定义了四项指标的元数据（label/颜色/单位/小数位/坐标轴/表盘上限），与后端 `SensorData` 字段一一对应；新增指标需前后端同步。
+- 登录门控：`main.js` 的 `requireSession()` 检查 `localStorage` 的 `agri_iot_session` + `agri_iot_auth_token`，缺失则重定向回 `login.html`。
+
+## 其他
+
+- `database/agri_iot.sql` 是建表 + 示例数据的完整快照（约 270KB）；后端 `db.create_all()` 可自建表，但历史/示例数据需靠该 SQL 导入。
+- `backend/static/` 与 `backend/templates/` 目前为空目录（早期结构残留，未使用）。
+- 设备「在线」判定在 `device.py` 的 `/api/device/status`：`server_time` 距今 ≤ 20 秒视为在线，与硬件 5 秒上报周期对应。
+- 时间字段双轨制：`sensor_data.timestamp` 是设备上报的 Unix 时间戳，`server_time` 是后端接收时间；查询/过滤/聚合一律用 `server_time`。
