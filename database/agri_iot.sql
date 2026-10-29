@@ -114,13 +114,38 @@ CREATE TABLE `devices`  (
   `enabled` tinyint(1) NOT NULL,
   `created_at` datetime NOT NULL,
   `updated_at` datetime NOT NULL,
+  `light_state` varchar(8) NULL DEFAULT NULL,
+  `control_mode` varchar(8) NULL DEFAULT NULL,
+  `state_updated_at` datetime NULL DEFAULT NULL,
+  `last_heard_at` datetime NULL DEFAULT NULL,
   PRIMARY KEY (`device_id`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------
 -- Records of devices
 -- ----------------------------
-INSERT INTO `devices` VALUES ('Agri_IoT_001', 'Agri_IoT_001', '', '', 1, '2026-04-25 19:06:58', '2026-04-27 22:02:55');
+INSERT INTO `devices` (`device_id`, `display_name`, `location`, `note`, `enabled`, `created_at`, `updated_at`)
+VALUES ('Agri_IoT_001', 'Agri_IoT_001', '', '', 1, '2026-04-25 19:06:58', '2026-04-27 22:02:55');
+
+-- ----------------------------
+-- Table structure for device_commands
+-- ----------------------------
+DROP TABLE IF EXISTS `device_commands`;
+CREATE TABLE `device_commands`  (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `device_id` varchar(50) NOT NULL,
+  `command` varchar(32) NOT NULL,
+  `params` text NOT NULL,
+  `status` varchar(16) NOT NULL DEFAULT 'pending',
+  `result` varchar(255) NULL DEFAULT NULL,
+  `created_at` datetime NOT NULL,
+  `delivered_at` datetime NULL DEFAULT NULL,
+  `executed_at` datetime NULL DEFAULT NULL,
+  `expires_at` datetime NOT NULL,
+  PRIMARY KEY (`id`) USING BTREE,
+  KEY `ix_device_commands_device_status` (`device_id`, `status`),
+  KEY `ix_device_commands_created_at` (`created_at`)
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------
 -- Table structure for sensor_data

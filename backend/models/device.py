@@ -11,3 +11,7 @@ class Device(db.Model):
     enabled = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(db.DateTime, nullable=False)
     updated_at = db.Column(db.DateTime, nullable=False)
+    light_state = db.Column(db.String(8), nullable=True)
+    control_mode = db.Column(db.String(8), nullable=True)
+    state_updated_at = db.Column(db.DateTime, nullable=True)
+    last_heard_at = db.Column(db.DateTime, nullable=True)
