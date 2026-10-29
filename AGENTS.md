@@ -88,9 +88,9 @@ docs: 补充 Git 提交规范
 
 - **`config.py`** — 用 `python-dotenv` 读取 `.env`，拼出 `SQLALCHEMY_DATABASE_URI`（mysql+pymysql）。同时暴露 `ADMIN_TOKEN`、`SECRET_KEY`、`FLASK_PORT`、`DEBUG`。
 - **`extensions.py`** — 唯一的 `db = SQLAlchemy()` 实例，避免循环导入。
-- **`models/`** — 5 张表：`SensorData`、`Threshold`、`Device`、`AlertEvent`、`User`。均在 `__init__.py` 导出。
-- **`blueprints/`** — 每个资源一个蓝图，`url_prefix="/api"`，在 `blueprints/__init__.py` 的 `register_blueprints` 中统一注册：`upload` / `threshold` / `device` / `alert` / `data` / `auth`。
-- **`utils/`** — 纯函数层：`alerts`（阈值判定 + 告警同步）、`queries`（查询构造与聚合）、`serializers`（模型→dict，统一做百分数 clamp 与 `format_dt`）、`validators`（校验 + `require_admin_token`）、`time_utils`（`format_dt`/`parse_dt`）。
+- **`models/`** — 6 张表：`SensorData`、`Threshold`、`Device`、`AlertEvent`、`User`、`DeviceCommand`。均在 `__init__.py` 导出。
+- **`blueprints/`** — 每个资源一个蓝图，`url_prefix="/api"`，在 `blueprints/__init__.py` 的 `register_blueprints` 中统一注册：`upload` / `threshold` / `device` / `alert` / `data` / `auth` / `control` / `esp32` / `report`。
+- **`utils/`** — 纯函数层：`alerts`（阈值判定 + 告警同步）、`queries`（查询构造与聚合）、`serializers`（模型→dict，统一做百分数 clamp 与 `format_dt`）、`validators`（校验 + `require_admin_token`）、`time_utils`（`format_dt`/`parse_dt`）、`commands`（指令入队/领取/回执/惰性过期）、`reports`（日/月分桶聚合）。
 
 蓝图只做路由编排（取参 → 调 utils → 序列化返回），业务逻辑都下沉到 `utils/`。所有接口统一返回 `{"status": "success"|"error", "msg"|"data": ...}` 结构。
 
@@ -118,6 +118,15 @@ docs: 补充 Git 提交规范
 
 登录 token 用 `itsdangerous.URLSafeTimedSerializer`（`SECRET_KEY` 签名、7 天有效期、salt `"agri-iot-auth"`）签发。管理员 token 是明文字符串比对，由 `utils/validators.py` 的 `require_admin_token()` 校验（`ADMIN_TOKEN` 为空则跳过校验，即不设防）。前端 `main.js` 的 `authHeaders()` 会把 admin token 附加到**所有**请求头，但只有写接口会校验。
 
+### 远程控制、设备心跳与报表
+
+- 下行指令走独立轮询 `GET /api/esp32/commands`，指令存 `device_commands`，60 秒未领取/未回执由读接口惰性置为 `expired`。
+- 执行器状态（`light_state` / `control_mode`）只存 `devices` 最新值，由上传带回；`/api/device/status` 的 `online` 用 `devices.last_heard_at`（上传或指令轮询任一）≤ 20 秒判定。
+- `POST /api/device/control` 是管理员写操作；`set_light` 要求设备当前为手动模式，离线时返回 409。
+- 报表走 `GET /api/report/summary`，按服务器本地自然日/自然月分桶；CSV 由前端生成（UTF-8 BOM）。
+- 页内告警提醒纯前端：10 秒轮询 `/api/alerts?status=active`，已读 id 存 `localStorage` 的 `agri_iot_seen_alert_ids`。
+- 迁移脚本在 `database/migrations/v1.0.1.sql`；`db.create_all()` 不会给已有表加列。
+
 ## 前端要点
 
 - 纯静态，无构建/打包。控制台结构在 `frontend/index.html`，登录页 `frontend/login.html`，逻辑集中在 [frontend/js/main.js](frontend/js/main.js)（42KB 单文件，含设备选择、指标卡、ECharts 趋势图、告警面板、阈值/设备管理）与 `frontend/js/auth.js`。
@@ -129,5 +138,5 @@ docs: 补充 Git 提交规范
 
 - `database/agri_iot.sql` 是建表 + 示例数据的完整快照（约 270KB）；后端 `db.create_all()` 可自建表，但历史/示例数据需靠该 SQL 导入。
 - `backend/static/` 与 `backend/templates/` 目前为空目录（早期结构残留，未使用）。
-- 设备「在线」判定在 `device.py` 的 `/api/device/status`：`server_time` 距今 ≤ 20 秒视为在线，与硬件 5 秒上报周期对应。
+- 设备「在线」判定在 `device.py` 的 `/api/device/status`：`devices.last_heard_at`（上传或指令轮询）距今 ≤ 20 秒视为在线，与硬件 5 秒上报周期对应。
 - 时间字段双轨制：`sensor_data.timestamp` 是设备上报的 Unix 时间戳，`server_time` 是后端接收时间；查询/过滤/聚合一律用 `server_time`。
