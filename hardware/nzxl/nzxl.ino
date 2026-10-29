@@ -6,6 +6,7 @@
 #include <WebServer.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <Preferences.h>
 
 // -------------------------- WiFi配置 --------------------------
 const char* ssid = "星有千千杰";       // 替换为你的WiFi SSID
@@ -57,6 +58,20 @@ int lightLevel = 0;            // 光敏值（0-100%，数值越大越亮）
 int soilMoisture = 0;          // 土壤湿度（0-100%，数值越大越湿）
 bool dhtDataValid = false;     // DHT11 温湿度是否有效
 bool sensorDataValid = false;  // 只有温湿度读数有效时才允许上传
+
+// 控制模式：auto = 本地阈值控制；manual = 只接受远程指令
+String controlMode = "auto";
+Preferences preferences;
+
+// 指令回执队列（RAM，重启丢失；指令 60 秒过期，窗口很短）
+struct CommandAck {
+  int id;
+  bool ok;
+  String message;
+};
+const int MAX_COMMAND_ACKS = 8;
+CommandAck commandAcks[MAX_COMMAND_ACKS];
+int commandAckCount = 0;
 
 // 按键消抖变量
 int lastTempBtnState = HIGH;
@@ -279,16 +294,28 @@ void uploadDataToBackend() {
 
   HTTPClient http;
   http.begin(UPLOAD_URL);
+  http.setTimeout(3000);
   http.addHeader("Content-Type", "application/json");  // 指定JSON格式
 
   // 构建JSON数据
-  StaticJsonDocument<300> doc;
+  StaticJsonDocument<1024> doc;
   doc["device_id"] = deviceId;
   doc["soil_humidity"] = soilMoisture;          // 土壤湿度
   doc["env_temperature"] = temperature;        // 环境温度
   doc["env_humidity"] = humidity;              // 环境湿度
   doc["brightness"] = lightLevel;              // 光敏值
   doc["timestamp"] = millis();                 // ESP32本地时间戳
+  doc["light_state"] = isGrowLightOn() ? "on" : "off";
+  doc["control_mode"] = controlMode;
+  JsonArray acks = doc.createNestedArray("command_acks");
+  for (int i = 0; i < commandAckCount; i++) {
+    JsonObject ack = acks.createNestedObject();
+    ack["id"] = commandAcks[i].id;
+    ack["status"] = commandAcks[i].ok ? "executed" : "failed";
+    if (!commandAcks[i].ok) {
+      ack["message"] = commandAcks[i].message;
+    }
+  }
 
   String requestBody;
   serializeJson(doc, requestBody);
@@ -302,18 +329,21 @@ void uploadDataToBackend() {
     Serial.println("✅ 数据上传成功，后端响应：" + response);
 
     // 解析后端返回的最新阈值（上传数据时同步）
-    StaticJsonDocument<256> resDoc;
+    StaticJsonDocument<512> resDoc;
     DeserializationError error = deserializeJson(resDoc, response);
     if (!error && resDoc["status"] == "success") {
       JsonObject threshold = resDoc["current_threshold"];
-      // 更新本地阈值
-      tempAlarmThreshold = threshold["env_temp_max"];
-      humiAlarmThreshold = clampPercent(threshold["env_humidity_min"]);
-      soilAlarmThreshold = clampPercent(threshold["soil_humidity_min"]);
-      lightLEDThreshold = clampPercent(threshold["brightness_min"]);
+      if (!threshold.isNull()) {
+        // 更新本地阈值
+        tempAlarmThreshold = threshold["env_temp_max"];
+        humiAlarmThreshold = clampPercent(threshold["env_humidity_min"]);
+        soilAlarmThreshold = clampPercent(threshold["soil_humidity_min"]);
+        lightLEDThreshold = clampPercent(threshold["brightness_min"]);
 
-      isThresholdSynced = true;
-      Serial.println("🔄 上传数据时同步阈值成功");
+        isThresholdSynced = true;
+        Serial.println("🔄 上传数据时同步阈值成功");
+      }
+      commandAckCount = 0;
     }
   } else {
     Serial.printf("❌ 数据上传失败，错误码：%d，原因：%s\n", 
@@ -321,6 +351,71 @@ void uploadDataToBackend() {
   }
 
   http.end();  // 释放连接
+}
+
+void fetchCommandsFromBackend() {
+  if (WiFi.status() != WL_CONNECTED) {
+    return;
+  }
+
+  String url = "http://" + String(BACKEND_IP) + ":" + String(BACKEND_PORT)
+               + "/api/esp32/commands?device_id=" + deviceId;
+
+  HTTPClient http;
+  http.setTimeout(3000);
+  http.begin(url);
+
+  int httpCode = http.GET();
+  if (httpCode != 200) {
+    Serial.printf("❌ 指令轮询失败，错误码：%d\n", httpCode);
+    http.end();
+    return;
+  }
+
+  String response = http.getString();
+  StaticJsonDocument<1024> doc;
+  DeserializationError error = deserializeJson(doc, response);
+  if (error || doc["status"] != "success") {
+    Serial.println("❌ 指令解析失败：" + response);
+    http.end();
+    return;
+  }
+
+  JsonArray commands = doc["data"]["commands"].as<JsonArray>();
+  for (JsonObject command : commands) {
+    int id = command["id"];
+    String name = command["command"].as<String>();
+    bool ok = true;
+    String message = "";
+
+    if (name == "set_light") {
+      String state = command["params"]["state"].as<String>();
+      if (controlMode == "manual") {
+        setGrowLight(state == "on");
+        Serial.printf("💡 执行指令 #%d：补光灯 %s\n", id, state.c_str());
+      } else {
+        ok = false;
+        message = "auto mode";
+      }
+    } else if (name == "set_mode") {
+      String mode = command["params"]["mode"].as<String>();
+      controlMode = (mode == "manual") ? "manual" : "auto";
+      preferences.putString("mode", controlMode);
+      Serial.printf("🎛 执行指令 #%d：控制模式 %s\n", id, controlMode.c_str());
+    } else {
+      ok = false;
+      message = "unknown command";
+    }
+
+    if (commandAckCount < MAX_COMMAND_ACKS) {
+      commandAcks[commandAckCount].id = id;
+      commandAcks[commandAckCount].ok = ok;
+      commandAcks[commandAckCount].message = message;
+      commandAckCount++;
+    }
+  }
+
+  http.end();
 }
 
 void setup() {
@@ -352,6 +447,13 @@ void setup() {
   // 执行器初始状态
   setGrowLight(false);
   digitalWrite(BUZZER_PIN, HIGH);
+
+  // 从 NVS 恢复控制模式
+  preferences.begin("agri", false);
+  controlMode = preferences.getString("mode", "auto");
+  if (controlMode != "manual") {
+    controlMode = "auto";
+  }
 
   // WiFi初始化
   initWiFi();
@@ -386,6 +488,7 @@ void loop() {
   // 每5秒上传一次数据到后端
   if (currentTime - lastUploadTime >= UPLOAD_INTERVAL) {
     uploadDataToBackend();
+    fetchCommandsFromBackend();
     lastUploadTime = currentTime;
   }
 
@@ -492,20 +595,22 @@ void checkButtons() {
 void controlLogic() {
   bool alarmTriggered = false;
 
-  // 1. LED控制逻辑
-  if (lightLevel <= lightLEDThreshold) {
-    setGrowLight(true);
-    static bool lastLedState = LOW;
-    if (lastLedState != HIGH) {
-      Serial.println("LED开启：光敏值低于补光阈值，需要补光");
-      lastLedState = HIGH;
-    }
-  } else {
-    setGrowLight(false);
-    static bool lastLedState = HIGH;
-    if (lastLedState != LOW) {
-      Serial.println("LED关闭：光敏值高于补光阈值，无需补光");
-      lastLedState = LOW;
+  // 1. LED控制逻辑：仅自动模式生效
+  if (controlMode == "auto") {
+    if (lightLevel <= lightLEDThreshold) {
+      setGrowLight(true);
+      static bool lastLedState = LOW;
+      if (lastLedState != HIGH) {
+        Serial.println("LED开启：光敏值低于补光阈值，需要补光");
+        lastLedState = HIGH;
+      }
+    } else {
+      setGrowLight(false);
+      static bool lastLedState = HIGH;
+      if (lastLedState != LOW) {
+        Serial.println("LED关闭：光敏值高于补光阈值，无需补光");
+        lastLedState = LOW;
+      }
     }
   }
 
