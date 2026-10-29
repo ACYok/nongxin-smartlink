@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;900&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/style.css?v=7">
+    <link rel="stylesheet" href="css/style.css?v=8">
 </head>
 <body>
     <div class="bg-scene" aria-hidden="true">
@@ -165,6 +165,32 @@
                 <strong id="summary-brightness" class="insight-value">--</strong>
                 <small id="summary-brightness-detail">等待统计数据</small>
             </article>
+        </section>
+
+        <!-- 数据报表 -->
+        <section class="panel report-panel reveal">
+            <div class="section-head">
+                <div>
+                    <p class="section-eyebrow">REPORT</p>
+                    <h2>数据报表</h2>
+                </div>
+                <div class="head-tools">
+                    <div class="chip-row" id="report-granularity">
+                        <button type="button" class="chip is-active" data-granularity="day">日报</button>
+                        <button type="button" class="chip" data-granularity="month">月报</button>
+                    </div>
+                    <input type="date" id="report-start" class="date-input">
+                    <input type="date" id="report-end" class="date-input">
+                    <button id="report-refresh" class="btn btn-ghost" type="button">查询</button>
+                    <button id="report-export" class="btn btn-ghost" type="button">导出 CSV</button>
+                </div>
+            </div>
+            <div class="report-table-wrap">
+                <table class="report-table" id="report-table">
+                    <thead></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
         </section>
 
         <!-- 告警 -->
@@ -355,7 +381,7 @@
             }
             function loadApp() {
                 var script = document.createElement("script");
-                script.src = "js/main.js?v=7";
+                script.src = "js/main.js?v=8";
                 document.body.appendChild(script);
             }
             loadEcharts();

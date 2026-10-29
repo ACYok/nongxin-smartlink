@@ -853,3 +853,26 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.7; }
 .alert-banner[hidden] { display: none; }
 .alert-banner-text { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .alert-banner-actions { display: flex; gap: 8px; }
+
+/* ── 数据报表 ─────────────────────────────── */
+.report-table-wrap { overflow-x: auto; }
+.report-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.report-table th,
+.report-table td {
+    padding: 10px 12px;
+    text-align: right;
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+}
+.report-table th:first-child,
+.report-table td:first-child { text-align: left; }
+.report-table th { color: var(--text-soft); font-weight: 500; }
+.report-table td { color: var(--text); font-family: var(--mono); }
+.date-input {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 10px;
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--text);
+    font-size: 13px;
+}
