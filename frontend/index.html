@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;900&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/style.css?v=5">
+    <link rel="stylesheet" href="css/style.css?v=6">
 </head>
 <body>
     <div class="bg-scene" aria-hidden="true">
@@ -72,6 +72,11 @@
         </div>
         <div class="refresh-progress" id="refresh-progress"></div>
     </header>
+
+    <div id="offline-banner" class="offline-banner" hidden>
+        <strong id="offline-title">设备离线</strong>
+        <span id="offline-detail">等待设备重新上报</span>
+    </div>
 
     <!-- ═══════════ 主区域 ═══════════ -->
     <main class="page-shell">
@@ -163,7 +168,7 @@
                 <div id="alert-list" class="alert-list"><div class="empty-state">暂无告警，作物生长状态良好</div></div>
             </section>
 
-            <section class="panel">
+            <section class="panel" id="alert-center-panel">
                 <div class="section-head">
                     <div>
                         <p class="section-eyebrow">ALERT CENTER</p>
@@ -265,6 +270,26 @@
                         <button id="save-device" class="btn btn-primary" type="button">保存设备信息</button>
                     </div>
                 </div>
+
+                <div class="subhead">
+                    <p class="section-eyebrow">ACTUATOR</p>
+                    <h3>执行器控制</h3>
+                </div>
+                <div class="control-box">
+                    <div class="control-row">
+                        <span>控制模式</span>
+                        <div class="chip-row" id="mode-switch">
+                            <button type="button" class="chip" data-mode="auto">自动</button>
+                            <button type="button" class="chip" data-mode="manual">手动</button>
+                        </div>
+                    </div>
+                    <label class="switch-row">
+                        <input id="light-switch" type="checkbox">
+                        <span class="switch-ui"></span>
+                        <span>补光灯</span>
+                    </label>
+                    <div class="control-meta" id="control-meta">控制模式：未知 · 补光灯：未知 · 最近指令：--</div>
+                </div>
             </section>
         </section>
 
@@ -319,7 +344,7 @@
             }
             function loadApp() {
                 var script = document.createElement("script");
-                script.src = "js/main.js?v=5";
+                script.src = "js/main.js?v=6";
                 document.body.appendChild(script);
             }
             loadEcharts();

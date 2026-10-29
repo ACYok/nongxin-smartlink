@@ -5,6 +5,8 @@
 
 const BASE_URL = "http://127.0.0.1:5000/api";
 const TOKEN_STORAGE_KEY = "agri_iot_admin_token";
+const COMMAND_POLL_MS = 5000;
+const COMMAND_POLL_LIMIT_MS = 60000;
 
 /* 指标元数据（与后端字段一致） */
 const METRICS = [
@@ -29,6 +31,10 @@ const state = {
     alertStatusFilter: "all",
     refreshTimer: null,
     toastTimer: null,
+    connection: "unknown",
+    device: null,
+    commandPollTimer: null,
+    commandPollStart: 0,
     adminToken: localStorage.getItem(TOKEN_STORAGE_KEY) || "",
 };
 
@@ -157,6 +163,13 @@ function bindEvents() {
     document.getElementById("export-history").addEventListener("click", exportHistoryCsv);
     document.getElementById("save-threshold").addEventListener("click", updateThreshold);
     document.getElementById("save-device").addEventListener("click", updateDeviceProfile);
+
+    document.querySelectorAll("#mode-switch .chip").forEach((chip) => {
+        chip.addEventListener("click", () => sendCommand("set_mode", { mode: chip.dataset.mode }));
+    });
+    document.getElementById("light-switch").addEventListener("change", (event) => {
+        sendCommand("set_light", { state: event.target.checked ? "on" : "off" });
+    });
 
     document.querySelectorAll(".range-btn").forEach((button) => {
         button.addEventListener("click", async () => {
@@ -319,16 +332,23 @@ async function refreshDashboard({ silent = false } = {}) {
         apiGet("/alerts", { ...params, limit: 10, status: state.alertStatusFilter }),
     ]);
 
-    if (!status.ok && !realtime.ok && status.status !== 404) {
-        setConnection(false);
-        if (!silent) showToast(status.msg || realtime.msg, "error");
+    if (!status.ok && status.status === 0) {
+        setConnectionState("backend_down");
+        if (!silent) showToast(status.msg || "无法连接后端服务", "error");
         return;
     }
-    setConnection(status.ok ? Boolean(status.payload.data.online) : false);
 
-    if (status.ok) applyStatus(status.payload.data);
-    if (realtime.ok) applyRealtime(realtime.payload.data, realtime.payload.meta?.alerts || []);
-    else applyRealtime(null, []);
+    const online = status.ok && Boolean(status.payload.data.online);
+    if (status.ok) {
+        applyStatus(status.payload.data);
+    } else {
+        setConnectionState("device_offline");
+    }
+    if (online && realtime.ok) {
+        applyRealtime(realtime.payload.data, realtime.payload.meta?.alerts || []);
+    } else {
+        applyRealtime(null, []);
+    }
     if (threshold.ok) applyThreshold(threshold.payload.data);
     if (thresholdHistory.ok) applyThresholdHistory(thresholdHistory.payload.data || []);
     if (history.ok) applyHistory(history.payload.data?.rows || []);
@@ -361,19 +381,66 @@ async function refreshAlertHistory() {
 
 /* ── 渲染：连接状态 / 横幅 ─────────────────── */
 
-function setConnection(online) {
+function setConnectionState(connection, detail = {}) {
+    state.connection = connection;
     const pill = document.getElementById("conn-pill");
     const dot = document.getElementById("conn-dot");
-    pill.textContent = online ? "设备在线" : (state.selectedDeviceId ? "设备离线" : "无设备");
-    pill.classList.toggle("is-online", online);
-    pill.classList.toggle("is-offline", !online && Boolean(state.selectedDeviceId));
-    dot.className = `dot ${online ? "dot-live" : "dot-off"}`;
+    const banner = document.getElementById("offline-banner");
+    const title = document.getElementById("offline-title");
+    const text = document.getElementById("offline-detail");
+
+    pill.classList.remove("is-online", "is-offline");
+    banner.classList.toggle("is-backend", connection === "backend_down");
+
+    if (connection === "online") {
+        pill.textContent = "设备在线";
+        pill.classList.add("is-online");
+        dot.className = "dot dot-live";
+        banner.hidden = true;
+    } else if (connection === "device_offline") {
+        pill.textContent = "设备离线";
+        pill.classList.add("is-offline");
+        dot.className = "dot dot-off";
+        title.textContent = "设备离线";
+        text.textContent = detail.lastHeard ? `最后上报：${detail.lastHeard}` : "等待设备重新上报";
+        banner.hidden = false;
+    } else {
+        pill.textContent = "服务连接中断";
+        pill.classList.add("is-offline");
+        dot.className = "dot dot-off";
+        title.textContent = "服务连接中断";
+        text.textContent = "无法连接后端服务，请检查网络或服务状态";
+        banner.hidden = false;
+    }
+
+    applyWriteAvailability();
+}
+
+function applyWriteAvailability() {
+    const offline = state.connection !== "online";
+    document.querySelectorAll("#save-threshold, #save-device").forEach((el) => {
+        el.disabled = offline;
+    });
+    document.querySelectorAll("#mode-switch .chip").forEach((el) => {
+        el.disabled = offline;
+    });
+    const mode = state.device?.control_mode || "";
+    const lightSwitch = document.getElementById("light-switch");
+    if (lightSwitch) lightSwitch.disabled = offline || mode !== "manual";
 }
 
 function applyStatus(data) {
+    state.device = data.device || null;
+
     document.getElementById("last-upload-time").textContent = data.last_upload_time || "--";
     document.getElementById("sample-count").textContent = String(data.sample_count || 0);
     document.getElementById("current-range-label").textContent = getRangeLabel(state.historyHours);
+
+    if (data.online) {
+        setConnectionState("online");
+    } else {
+        setConnectionState("device_offline", { lastHeard: data.last_heard_at || data.last_upload_time });
+    }
 
     const alerts = data.alerts || [];
     renderHeroBadges(data.online, alerts);
@@ -384,6 +451,7 @@ function applyStatus(data) {
     badge.classList.toggle("has-alert", Boolean(data.active_alert_count));
 
     renderDeviceProfile(data.device || null);
+    renderControl(data);
 }
 
 function renderHeroBadges(online, alerts) {
@@ -398,6 +466,88 @@ function renderHeroBadges(online, alerts) {
         badges.push(`<span class="badge"><span class="dot dot-live"></span>各项指标正常</span>`);
     }
     box.innerHTML = badges.join("");
+}
+
+function renderControl(data) {
+    const device = data.device || {};
+    const mode = device.control_mode || "";
+    const light = device.light_state || "unknown";
+    const command = data.latest_command;
+
+    document.querySelectorAll("#mode-switch .chip").forEach((chip) => {
+        chip.classList.toggle("is-active", chip.dataset.mode === mode);
+        chip.disabled = state.connection !== "online";
+    });
+
+    const lightSwitch = document.getElementById("light-switch");
+    lightSwitch.checked = light === "on";
+    lightSwitch.disabled = state.connection !== "online" || mode !== "manual";
+
+    const modeLabel = mode === "manual" ? "手动" : mode === "auto" ? "自动" : "未知";
+    const lightLabel = light === "on" ? "开" : light === "off" ? "关" : "未知";
+    const commandLabel = command ? `${commandStatusLabel(command.status)}（#${command.id}）` : "--";
+    document.getElementById("control-meta").textContent =
+        `控制模式：${modeLabel} · 补光灯：${lightLabel} · 最近指令：${commandLabel}` +
+        (command?.result ? ` · ${command.result}` : "");
+}
+
+function commandStatusLabel(status) {
+    const map = {
+        pending: "待执行",
+        delivered: "等待回执",
+        executed: "已执行",
+        failed: "失败",
+        expired: "已过期",
+    };
+    return map[status] || status;
+}
+
+async function sendCommand(command, params) {
+    if (!state.selectedDeviceId || state.connection !== "online") {
+        showToast("设备离线，无法下发指令", "error");
+        await refreshDashboard({ silent: true });
+        return;
+    }
+    try {
+        await apiSend("/device/control", "POST", {
+            device_id: state.selectedDeviceId,
+            command,
+            params,
+        });
+        showToast("指令已下发，等待设备执行");
+        startCommandPoll();
+    } catch (error) {
+        showToast(error.message, "error");
+        await refreshDashboard({ silent: true });
+    }
+}
+
+function startCommandPoll() {
+    stopCommandPoll();
+    state.commandPollStart = Date.now();
+    state.commandPollTimer = window.setInterval(pollCommandStatus, COMMAND_POLL_MS);
+}
+
+function stopCommandPoll() {
+    if (state.commandPollTimer) {
+        clearInterval(state.commandPollTimer);
+        state.commandPollTimer = null;
+    }
+}
+
+async function pollCommandStatus() {
+    if (Date.now() - state.commandPollStart > COMMAND_POLL_LIMIT_MS) {
+        stopCommandPoll();
+        return;
+    }
+    const result = await apiGet("/device/status", { device_id: state.selectedDeviceId });
+    if (!result.ok) return;
+    applyStatus(result.payload.data);
+    if (isTerminalCommand(result.payload.data.latest_command)) stopCommandPoll();
+}
+
+function isTerminalCommand(command) {
+    return Boolean(command) && ["executed", "failed", "expired"].includes(command.status);
 }
 
 /* ── 渲染：实时指标 ────────────────────────── */
@@ -961,7 +1111,8 @@ function startClock() {
 }
 
 function renderEmptyDashboard() {
-    setConnection(false);
+    state.device = null;
+    setConnectionState("device_offline");
     document.getElementById("last-upload-time").textContent = "--";
     document.getElementById("sample-count").textContent = "0";
     document.getElementById("current-range-label").textContent = getRangeLabel(state.historyHours);

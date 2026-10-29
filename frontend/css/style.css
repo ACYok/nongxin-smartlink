@@ -798,3 +798,37 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.7; }
     .topbar { padding: 10px 14px; }
     .panel { padding: 18px; }
 }
+
+/* ── 离线横幅 ─────────────────────────────── */
+.offline-banner {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 22px;
+    padding: 12px 22px;
+    border-radius: 12px;
+    font-size: 13.5px;
+    color: #ffd9a8;
+    background: rgba(255, 182, 72, 0.14);
+    border: 1px solid rgba(255, 182, 72, 0.35);
+}
+.offline-banner[hidden] { display: none; }
+.offline-banner.is-backend { color: #ffc0b8; background: rgba(255, 109, 94, 0.14); border-color: rgba(255, 109, 94, 0.4); }
+.offline-banner span { color: inherit; opacity: 0.78; }
+
+/* ── 执行器控制 ───────────────────────────── */
+.control-box {
+    display: grid;
+    gap: 14px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.02);
+}
+.control-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.control-meta { color: var(--text-faint); font-size: 12.5px; line-height: 1.6; }
+.btn:disabled, .chip:disabled { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
+.switch-row input:disabled + .switch-ui { opacity: 0.4; }
