@@ -5,11 +5,15 @@ from flask import Blueprint, jsonify, request
 from extensions import db
 from models import SensorData
 from utils.alerts import build_alerts, sync_alert_events
+from utils.commands import apply_command_acks
 from utils.queries import get_latest_threshold, get_or_create_device
 from utils.serializers import serialize_threshold
 from utils.validators import is_percent_value
 
 upload_bp = Blueprint("upload", __name__, url_prefix="/api")
+
+VALID_LIGHT_STATES = {"on", "off"}
+VALID_CONTROL_MODES = {"auto", "manual"}
 
 
 @upload_bp.route("/esp32/upload", methods=["POST"])
@@ -37,8 +41,23 @@ def upload_sensor_data():
         if not is_percent_value(data["brightness"]):
             return jsonify({"status": "error", "msg": "光敏值必须是 0 到 100 的百分比"}), 400
 
+        light_state = data.get("light_state")
+        control_mode = data.get("control_mode")
+        if light_state is not None and light_state not in VALID_LIGHT_STATES:
+            return jsonify({"status": "error", "msg": "light_state 必须是 on 或 off"}), 400
+        if control_mode is not None and control_mode not in VALID_CONTROL_MODES:
+            return jsonify({"status": "error", "msg": "control_mode 必须是 auto 或 manual"}), 400
+
+        now = datetime.now()
         device = get_or_create_device(data["device_id"])
-        device.updated_at = datetime.now()
+        device.updated_at = now
+        device.last_heard_at = now
+        if light_state is not None:
+            device.light_state = light_state
+        if control_mode is not None:
+            device.control_mode = control_mode
+        if light_state is not None or control_mode is not None:
+            device.state_updated_at = now
 
         new_data = SensorData(
             device_id=data["device_id"],
@@ -47,7 +66,7 @@ def upload_sensor_data():
             env_humidity=data["env_humidity"],
             brightness=data["brightness"],
             timestamp=data["timestamp"],
-            server_time=datetime.now(),
+            server_time=now,
         )
         db.session.add(new_data)
 
@@ -55,10 +74,9 @@ def upload_sensor_data():
         active_alerts = build_alerts(new_data, latest_threshold)
         sync_alert_events(data["device_id"], active_alerts, new_data.server_time)
 
-        db.session.commit()
+        apply_command_acks(data.get("command_acks") or [], now=now)
 
-        if not latest_threshold:
-            return jsonify({"status": "error", "msg": "暂无阈值配置"}), 503
+        db.session.commit()
 
         return jsonify(
             {

@@ -4,10 +4,10 @@ from flask import Blueprint, jsonify, request
 from sqlalchemy import func
 
 from extensions import db
-from models import Device, SensorData
+from models import Device, DeviceCommand, SensorData
 from utils.alerts import build_alerts
 from utils.queries import build_sensor_query, get_device_record, get_latest_threshold, get_or_create_device
-from utils.serializers import serialize_device, serialize_sensor_row, serialize_threshold
+from utils.serializers import serialize_command, serialize_device, serialize_sensor_row, serialize_threshold
 from utils.time_utils import format_dt
 from utils.validators import require_admin_token
 
@@ -128,6 +128,13 @@ def get_device_status():
         alert_list = build_alerts(latest_data, latest_threshold)
         sample_count = build_sensor_query(latest_data.device_id).count()
         seconds_since_last_upload = int((datetime.now() - latest_data.server_time).total_seconds())
+        last_heard = device.last_heard_at if device and device.last_heard_at else latest_data.server_time
+        seconds_since_last_heard = int((datetime.now() - last_heard).total_seconds())
+        latest_command = (
+            DeviceCommand.query.filter_by(device_id=latest_data.device_id)
+            .order_by(DeviceCommand.id.desc())
+            .first()
+        )
 
         return jsonify(
             {
@@ -145,9 +152,15 @@ def get_device_status():
                         "last_upload_time": format_dt(latest_data.server_time),
                         "created_at": None,
                         "updated_at": None,
+                        "light_state": None,
+                        "control_mode": None,
+                        "state_updated_at": None,
+                        "last_heard_at": None,
                     },
-                    "online": seconds_since_last_upload <= 20,
+                    "online": seconds_since_last_heard <= 20,
+                    "seconds_since_last_heard": seconds_since_last_heard,
                     "seconds_since_last_upload": seconds_since_last_upload,
+                    "last_heard_at": format_dt(last_heard),
                     "last_upload_time": format_dt(latest_data.server_time),
                     "sample_count": sample_count,
                     "has_active_alerts": bool(alert_list),
@@ -155,6 +168,7 @@ def get_device_status():
                     "alerts": alert_list,
                     "latest_data": serialize_sensor_row(latest_data),
                     "threshold": serialize_threshold(latest_threshold),
+                    "latest_command": serialize_command(latest_command),
                 },
             }
         ), 200
