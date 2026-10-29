@@ -7,6 +7,8 @@ const BASE_URL = "http://127.0.0.1:5000/api";
 const TOKEN_STORAGE_KEY = "agri_iot_admin_token";
 const COMMAND_POLL_MS = 5000;
 const COMMAND_POLL_LIMIT_MS = 60000;
+const SEEN_ALERTS_KEY = "agri_iot_seen_alert_ids";
+const ALERT_POLL_MS = 10000;
 
 /* 指标元数据（与后端字段一致） */
 const METRICS = [
@@ -35,6 +37,10 @@ const state = {
     device: null,
     commandPollTimer: null,
     commandPollStart: 0,
+    seenAlertIds: new Set(JSON.parse(localStorage.getItem(SEEN_ALERTS_KEY) || "[]")),
+    alertSeenInitialized: localStorage.getItem(SEEN_ALERTS_KEY) !== null,
+    pendingAlerts: [],
+    alertPollTimer: null,
     adminToken: localStorage.getItem(TOKEN_STORAGE_KEY) || "",
 };
 
@@ -79,6 +85,7 @@ window.addEventListener("load", async () => {
         console.error(error);
         showToast(error.message || "初始化失败，请检查后端服务", "error");
     }
+    startAlertPoll();
     scheduleAutoRefresh();
 });
 
@@ -170,6 +177,8 @@ function bindEvents() {
     document.getElementById("light-switch").addEventListener("change", (event) => {
         sendCommand("set_light", { state: event.target.checked ? "on" : "off" });
     });
+    document.getElementById("alert-banner-view").addEventListener("click", viewAlertsFromBanner);
+    document.getElementById("alert-banner-close").addEventListener("click", closeAlertBanner);
 
     document.querySelectorAll(".range-btn").forEach((button) => {
         button.addEventListener("click", async () => {
@@ -927,6 +936,78 @@ function applyAlertHistory(rows) {
             </article>
         `;
     }).join("");
+}
+
+/* ── 告警主动提醒 ─────────────────────────── */
+
+function startAlertPoll() {
+    if (state.alertPollTimer) return;
+    pollAlerts();
+    state.alertPollTimer = window.setInterval(pollAlerts, ALERT_POLL_MS);
+}
+
+async function pollAlerts() {
+    const result = await apiGet("/alerts", { status: "active", limit: 200 });
+    if (!result.ok) return;
+
+    const rows = result.payload.data || [];
+
+    if (!state.alertSeenInitialized) {
+        markAlertsSeen(rows);
+        state.alertSeenInitialized = true;
+        hideAlertBanner();
+        updateAlertUnread(rows);
+        return;
+    }
+
+    const unseen = rows.filter((row) => !state.seenAlertIds.has(row.id));
+    if (unseen.length) showAlertBanner(unseen);
+    updateAlertUnread(rows);
+}
+
+function showAlertBanner(unseen) {
+    state.pendingAlerts = unseen;
+    document.getElementById("alert-banner-detail").textContent =
+        `${unseen[0].message}${unseen.length > 1 ? `（共 ${unseen.length} 条）` : ""}`;
+    document.getElementById("alert-banner").hidden = false;
+}
+
+function hideAlertBanner() {
+    document.getElementById("alert-banner").hidden = true;
+}
+
+function updateAlertUnread(rows) {
+    const unseen = rows.filter((row) => !state.seenAlertIds.has(row.id));
+    const badge = document.getElementById("alert-unread-count");
+    badge.textContent = String(unseen.length);
+    badge.hidden = unseen.length === 0;
+}
+
+function markAlertsSeen(rows) {
+    rows.forEach((row) => state.seenAlertIds.add(row.id));
+    const ids = Array.from(state.seenAlertIds).slice(-500);
+    state.seenAlertIds = new Set(ids);
+    localStorage.setItem(SEEN_ALERTS_KEY, JSON.stringify(ids));
+    updateAlertUnread(rows);
+}
+
+async function viewAlertsFromBanner() {
+    const alerts = state.pendingAlerts || [];
+    if (alerts.length && alerts[0].device_id && alerts[0].device_id !== state.selectedDeviceId) {
+        state.selectedDeviceId = alerts[0].device_id;
+        renderDeviceSelect();
+        await refreshDashboard({ silent: true });
+    }
+    markAlertsSeen(alerts);
+    state.pendingAlerts = [];
+    hideAlertBanner();
+    document.getElementById("alert-center-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function closeAlertBanner() {
+    markAlertsSeen(state.pendingAlerts || []);
+    state.pendingAlerts = [];
+    hideAlertBanner();
 }
 
 /* ── 渲染：阈值历史 / 设备档案 ─────────────── */

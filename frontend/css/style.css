@@ -832,3 +832,24 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.7; }
 .control-meta { color: var(--text-faint); font-size: 12.5px; line-height: 1.6; }
 .btn:disabled, .chip:disabled { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
 .switch-row input:disabled + .switch-ui { opacity: 0.4; }
+
+/* ── 告警横幅与未读 ───────────────────────── */
+.alert-banner {
+    position: sticky;
+    top: 0;
+    z-index: 41;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    margin: 0 22px;
+    padding: 12px 22px;
+    border-radius: 12px;
+    font-size: 13.5px;
+    color: #ffc0b8;
+    background: rgba(255, 109, 94, 0.14);
+    border: 1px solid rgba(255, 109, 94, 0.4);
+}
+.alert-banner[hidden] { display: none; }
+.alert-banner-text { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.alert-banner-actions { display: flex; gap: 8px; }
