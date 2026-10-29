@@ -1,3 +1,5 @@
+import json
+
 from .time_utils import format_dt
 from .validators import clamp_percent_float, clamp_percent_int
 
@@ -45,6 +47,31 @@ def serialize_device(device, sample_count=0, last_upload_time=None):
         "last_upload_time": format_dt(last_upload_time),
         "created_at": format_dt(device.created_at),
         "updated_at": format_dt(device.updated_at),
+        "light_state": device.light_state,
+        "control_mode": device.control_mode,
+        "state_updated_at": format_dt(device.state_updated_at),
+        "last_heard_at": format_dt(device.last_heard_at),
+    }
+
+
+def serialize_command(row):
+    if not row:
+        return None
+    try:
+        params = json.loads(row.params or "{}")
+    except (TypeError, ValueError):
+        params = {}
+    return {
+        "id": row.id,
+        "device_id": row.device_id,
+        "command": row.command,
+        "params": params,
+        "status": row.status,
+        "result": row.result,
+        "created_at": format_dt(row.created_at),
+        "delivered_at": format_dt(row.delivered_at),
+        "executed_at": format_dt(row.executed_at),
+        "expires_at": format_dt(row.expires_at),
     }
 
 
