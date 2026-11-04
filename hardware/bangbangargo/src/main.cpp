@@ -69,9 +69,8 @@ void initVoiceMap() {
 }
 
 // ===================== PWM 通道 =====================
-#define LEDC_CH_LED     0
-#define LEDC_CH_FAN     1
-#define LEDC_CH_PUMP    2
+// ESP32 Arduino core 3.x：ledcAttach 自动分配通道号，这里用变量保存
+int LEDC_CH_LED, LEDC_CH_FAN, LEDC_CH_PUMP;
 #define LEDC_FREQ_LED   5000
 #define LEDC_FREQ_FAN   25000
 #define LEDC_FREQ_PUMP  5000    // 水泵PWM频率
@@ -207,18 +206,15 @@ void setup() {
   printHelp();
 
   // LED PWM
-  ledcSetup(LEDC_CH_LED, LEDC_FREQ_LED, LEDC_RESOLUTION);
-  ledcAttachPin(LED_PIN, LEDC_CH_LED);
+  LEDC_CH_LED = ledcAttach(LED_PIN, LEDC_FREQ_LED, LEDC_RESOLUTION);
   setLED(0);
 
   // 风扇 PWM
-  ledcSetup(LEDC_CH_FAN, LEDC_FREQ_FAN, LEDC_RESOLUTION);
-  ledcAttachPin(FAN_PIN, LEDC_CH_FAN);
+  LEDC_CH_FAN = ledcAttach(FAN_PIN, LEDC_FREQ_FAN, LEDC_RESOLUTION);
   setFan(0);
 
   // 水泵 PWM (INA)
-  ledcSetup(LEDC_CH_PUMP, LEDC_FREQ_PUMP, LEDC_RESOLUTION);
-  ledcAttachPin(PUMP_INA, LEDC_CH_PUMP);
+  LEDC_CH_PUMP = ledcAttach(PUMP_INA, LEDC_FREQ_PUMP, LEDC_RESOLUTION);
   pinMode(PUMP_INB, OUTPUT);
   digitalWrite(PUMP_INB, LOW);    // 固定正转方向
   setPump(0);
