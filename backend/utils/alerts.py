@@ -42,6 +42,11 @@ def build_alerts(sensor_row, threshold):
     if brightness <= int(threshold.brightness_min):
         push_alert("brightness", "光敏值低于补光阈值", brightness, int(threshold.brightness_min), "low")
 
+    co2_ppm = getattr(sensor_row, "co2_ppm", None)
+    co2_max = getattr(threshold, "co2_max", None)
+    if co2_ppm is not None and co2_max is not None and int(co2_ppm) > int(co2_max):
+        push_alert("co2_ppm", "CO₂ 浓度高于上限", int(co2_ppm), int(co2_max), "high")
+
     return alerts
 
 
