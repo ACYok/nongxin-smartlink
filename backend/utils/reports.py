@@ -61,6 +61,9 @@ def build_report(device_id=None, granularity="day", start_time=None, end_time=No
         func.avg(SensorData.brightness).label("bright_avg"),
         func.min(SensorData.brightness).label("bright_min"),
         func.max(SensorData.brightness).label("bright_max"),
+        func.avg(SensorData.co2_ppm).label("co2_avg"),
+        func.min(SensorData.co2_ppm).label("co2_min"),
+        func.max(SensorData.co2_ppm).label("co2_max"),
     ).filter(
         SensorData.server_time >= start_time,
         SensorData.server_time <= end_time,
@@ -91,6 +94,7 @@ def build_report(device_id=None, granularity="day", start_time=None, end_time=No
             "env_temperature": _metric(row.temp_avg, row.temp_min, row.temp_max),
             "env_humidity": _metric(row.hum_avg, row.hum_min, row.hum_max),
             "brightness": _metric(row.bright_avg, row.bright_min, row.bright_max),
+            "co2_ppm": _metric(row.co2_avg, row.co2_min, row.co2_max),
             "alert_count": 0,
         }
 
@@ -105,6 +109,7 @@ def build_report(device_id=None, granularity="day", start_time=None, end_time=No
                 "env_temperature": None,
                 "env_humidity": None,
                 "brightness": None,
+                "co2_ppm": None,
                 "alert_count": 0,
             },
         )

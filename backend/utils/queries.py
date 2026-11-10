@@ -70,6 +70,9 @@ def get_sensor_summary(device_id=None, hours=None, start_time=None, end_time=Non
             func.avg(SensorData.brightness),
             func.min(SensorData.brightness),
             func.max(SensorData.brightness),
+            func.avg(SensorData.co2_ppm),
+            func.min(SensorData.co2_ppm),
+            func.max(SensorData.co2_ppm),
         ).first()
     )
 
@@ -101,6 +104,12 @@ def get_sensor_summary(device_id=None, hours=None, start_time=None, end_time=Non
         "brightness": metric_summary(aggregates[10], aggregates[11], aggregates[12], latest_data.brightness),
     }
 
+    first_co2 = base_query.filter(SensorData.co2_ppm.isnot(None)).order_by(SensorData.server_time.asc()).first()
+    last_co2 = base_query.filter(SensorData.co2_ppm.isnot(None)).order_by(SensorData.server_time.desc()).first()
+    metrics["co2_ppm"] = metric_summary(
+        aggregates[13], aggregates[14], aggregates[15], last_co2.co2_ppm if last_co2 else None
+    )
+
     def build_trend(start_value, latest_value, tolerance):
         delta = round(float(latest_value) - float(start_value), 2)
         if abs(delta) <= tolerance:
@@ -117,6 +126,8 @@ def get_sensor_summary(device_id=None, hours=None, start_time=None, end_time=Non
         "env_humidity": build_trend(first_data.env_humidity, latest_data.env_humidity, 0.5),
         "brightness": build_trend(first_data.brightness, latest_data.brightness, 5),
     }
+    if first_co2 and last_co2:
+        trend["co2_ppm"] = build_trend(first_co2.co2_ppm, last_co2.co2_ppm, 30)
 
     return {
         "sample_count": sample_count,

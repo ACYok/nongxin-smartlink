@@ -66,6 +66,7 @@ def get_history_data():
                         "env_temperature": [item["env_temperature"] for item in rows],
                         "env_humidity": [item["env_humidity"] for item in rows],
                         "brightness": [item["brightness"] for item in rows],
+                        "co2_ppm": [item["co2_ppm"] for item in rows],
                     },
                 },
             }
