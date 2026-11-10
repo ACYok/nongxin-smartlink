@@ -52,6 +52,11 @@ def update_threshold():
             "env_humidity_min",
             "env_humidity_max",
             "brightness_min",
+            "co2_min",
+            "co2_max",
+            "brightness_max",
+            "pump_max_run_seconds",
+            "pump_cooldown_seconds",
         ]
         if not all(field in data for field in required_fields):
             return jsonify({"status": "error", "msg": f"缺少阈值字段: {required_fields}"}), 400
@@ -63,12 +68,25 @@ def update_threshold():
         if data["env_humidity_min"] >= data["env_humidity_max"]:
             return jsonify({"status": "error", "msg": "环境湿度最小值必须小于最大值"}), 400
 
+        if data["co2_min"] >= data["co2_max"]:
+            return jsonify({"status": "error", "msg": "CO₂ 最小值必须小于最大值"}), 400
+        if data["brightness_min"] >= data["brightness_max"]:
+            return jsonify({"status": "error", "msg": "补光下限必须小于上限"}), 400
+        if not (0 <= data["co2_min"] <= 10000) or not (0 <= data["co2_max"] <= 10000):
+            return jsonify({"status": "error", "msg": "CO₂ 阈值必须在 0 到 10000 之间"}), 400
+        if not (5 <= data["pump_max_run_seconds"] <= 3600):
+            return jsonify({"status": "error", "msg": "单次最长浇水时间必须在 5 到 3600 秒之间"}), 400
+        if not (0 <= data["pump_cooldown_seconds"] <= 86400):
+            return jsonify({"status": "error", "msg": "浇水冷却间隔必须在 0 到 86400 秒之间"}), 400
+
         if not is_percent_value(data["soil_humidity_min"]) or not is_percent_value(data["soil_humidity_max"]):
             return jsonify({"status": "error", "msg": "土壤湿度阈值必须在 0 到 100 之间"}), 400
         if not is_percent_value(data["env_humidity_min"]) or not is_percent_value(data["env_humidity_max"]):
             return jsonify({"status": "error", "msg": "空气湿度阈值必须在 0 到 100 之间"}), 400
         if not is_percent_value(data["brightness_min"]):
             return jsonify({"status": "error", "msg": "光敏补光阈值必须在 0 到 100 之间"}), 400
+        if not is_percent_value(data["brightness_max"]):
+            return jsonify({"status": "error", "msg": "补光上限必须在 0 到 100 之间"}), 400
 
         new_threshold = Threshold(
             soil_humidity_min=data["soil_humidity_min"],
@@ -78,6 +96,11 @@ def update_threshold():
             env_humidity_min=data["env_humidity_min"],
             env_humidity_max=data["env_humidity_max"],
             brightness_min=data["brightness_min"],
+            co2_min=data["co2_min"],
+            co2_max=data["co2_max"],
+            brightness_max=data["brightness_max"],
+            pump_max_run_seconds=data["pump_max_run_seconds"],
+            pump_cooldown_seconds=data["pump_cooldown_seconds"],
             updated_time=datetime.now(),
         )
         db.session.add(new_threshold)
