@@ -16,6 +16,11 @@ def serialize_threshold(threshold):
         "env_humidity_min": clamp_percent_float(threshold.env_humidity_min),
         "env_humidity_max": clamp_percent_float(threshold.env_humidity_max),
         "brightness_min": clamp_percent_int(threshold.brightness_min),
+        "co2_min": 600 if threshold.co2_min is None else int(threshold.co2_min),
+        "co2_max": 1500 if threshold.co2_max is None else int(threshold.co2_max),
+        "brightness_max": 80 if threshold.brightness_max is None else clamp_percent_int(threshold.brightness_max),
+        "pump_max_run_seconds": 30 if threshold.pump_max_run_seconds is None else int(threshold.pump_max_run_seconds),
+        "pump_cooldown_seconds": 600 if threshold.pump_cooldown_seconds is None else int(threshold.pump_cooldown_seconds),
         "updated_time": format_dt(threshold.updated_time),
     }
 
@@ -30,6 +35,7 @@ def serialize_sensor_row(row):
         "env_temperature": float(row.env_temperature),
         "env_humidity": float(row.env_humidity),
         "brightness": int(row.brightness),
+        "co2_ppm": None if row.co2_ppm is None else int(row.co2_ppm),
     }
 
 
@@ -51,6 +57,13 @@ def serialize_device(device, sample_count=0, last_upload_time=None):
         "control_mode": device.control_mode,
         "state_updated_at": format_dt(device.state_updated_at),
         "last_heard_at": format_dt(device.last_heard_at),
+        "led_mode": device.led_mode,
+        "led_brightness": None if device.led_brightness is None else int(device.led_brightness),
+        "fan_mode": device.fan_mode,
+        "fan_speed": None if device.fan_speed is None else int(device.fan_speed),
+        "pump_mode": device.pump_mode,
+        "pump_speed": None if device.pump_speed is None else int(device.pump_speed),
+        "actuator_updated_at": format_dt(device.actuator_updated_at),
     }
 
 
