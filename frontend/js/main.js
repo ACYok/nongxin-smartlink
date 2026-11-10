@@ -622,6 +622,11 @@ function applyThreshold(threshold) {
     document.getElementById("humidity-min").value = threshold.env_humidity_min;
     document.getElementById("humidity-max").value = threshold.env_humidity_max;
     document.getElementById("brightness-min").value = threshold.brightness_min;
+    document.getElementById("brightness-max").value = threshold.brightness_max;
+    document.getElementById("co2-min").value = threshold.co2_min;
+    document.getElementById("co2-max").value = threshold.co2_max;
+    document.getElementById("pump-run").value = threshold.pump_max_run_seconds;
+    document.getElementById("pump-cooldown").value = threshold.pump_cooldown_seconds;
 
     document.getElementById("thr-desc-soil_humidity").textContent = `阈值: ${threshold.soil_humidity_min} ~ ${threshold.soil_humidity_max}%`;
     document.getElementById("thr-desc-env_temperature").textContent = `阈值: ${threshold.env_temp_min} ~ ${threshold.env_temp_max}°C`;
@@ -1059,7 +1064,9 @@ function applyThresholdHistory(rows) {
             <div class="row"><span>土壤湿度</span><span>${item.soil_humidity_min} ~ ${item.soil_humidity_max}%</span></div>
             <div class="row"><span>环境温度</span><span>${item.env_temp_min} ~ ${item.env_temp_max}°C</span></div>
             <div class="row"><span>环境湿度</span><span>${item.env_humidity_min} ~ ${item.env_humidity_max}%</span></div>
-            <div class="row"><span>补光阈值</span><span>≤ ${item.brightness_min}%</span></div>
+            <div class="row"><span>补光范围</span><span>${item.brightness_min}% ~ ${item.brightness_max}%</span></div>
+            <div class="row"><span>CO₂ 浓度</span><span>${item.co2_min} ~ ${item.co2_max} ppm</span></div>
+            <div class="row"><span>浇水安全</span><span>${item.pump_max_run_seconds}s / 冷却 ${item.pump_cooldown_seconds}s</span></div>
         </article>
     `).join("");
 }
@@ -1095,6 +1102,11 @@ async function updateThreshold() {
         env_humidity_min: Number.parseFloat(document.getElementById("humidity-min").value),
         env_humidity_max: Number.parseFloat(document.getElementById("humidity-max").value),
         brightness_min: Number.parseInt(document.getElementById("brightness-min").value, 10),
+        brightness_max: Number.parseInt(document.getElementById("brightness-max").value, 10),
+        co2_min: Number.parseInt(document.getElementById("co2-min").value, 10),
+        co2_max: Number.parseInt(document.getElementById("co2-max").value, 10),
+        pump_max_run_seconds: Number.parseInt(document.getElementById("pump-run").value, 10),
+        pump_cooldown_seconds: Number.parseInt(document.getElementById("pump-cooldown").value, 10),
     };
 
     if (Object.values(payload).some((value) => !Number.isFinite(value))) {
@@ -1113,10 +1125,32 @@ async function updateThreshold() {
         showToast("环境湿度最小值必须小于最大值", "error");
         return;
     }
+    if (payload.co2_min >= payload.co2_max) {
+        showToast("CO₂ 最小值必须小于最大值", "error");
+        return;
+    }
+    if (payload.brightness_min >= payload.brightness_max) {
+        showToast("补光下限必须小于上限", "error");
+        return;
+    }
+    if (!(payload.pump_max_run_seconds >= 5 && payload.pump_max_run_seconds <= 3600)) {
+        showToast("单次最长浇水时间必须在 5 到 3600 秒之间", "error");
+        return;
+    }
+    if (!(payload.pump_cooldown_seconds >= 0 && payload.pump_cooldown_seconds <= 86400)) {
+        showToast("冷却间隔必须在 0 到 86400 秒之间", "error");
+        return;
+    }
     if (!isPercentRange(payload.soil_humidity_min, payload.soil_humidity_max)
         || !isPercentRange(payload.env_humidity_min, payload.env_humidity_max)
-        || !isPercentValue(payload.brightness_min)) {
+        || !isPercentValue(payload.brightness_min)
+        || !isPercentValue(payload.brightness_max)) {
         showToast("百分比类阈值必须在 0 到 100 之间", "error");
+        return;
+    }
+    if (!(payload.co2_min >= 0 && payload.co2_min <= 10000)
+        || !(payload.co2_max >= 0 && payload.co2_max <= 10000)) {
+        showToast("CO₂ 阈值必须在 0 到 10000 之间", "error");
         return;
     }
 

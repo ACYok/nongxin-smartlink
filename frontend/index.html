@@ -262,9 +262,27 @@
                         </div>
                     </div>
                     <div class="form-group">
-                        <label><i class="tag-dot brightness"></i>补光阈值（光敏值 ≤ 此值时补光）</label>
-                        <div class="input-pair single">
-                            <input type="number" step="1" min="0" max="100" id="brightness-min">
+                        <label><i class="tag-dot brightness"></i>补光阈值 (%)</label>
+                        <div class="input-pair">
+                            <input type="number" step="1" min="0" max="100" id="brightness-min" placeholder="暗下限">
+                            <span>~</span>
+                            <input type="number" step="1" min="0" max="100" id="brightness-max" placeholder="亮上限">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label><i class="tag-dot"></i>CO₂ 浓度 (ppm)</label>
+                        <div class="input-pair">
+                            <input type="number" step="10" min="0" max="10000" id="co2-min" placeholder="下限">
+                            <span>~</span>
+                            <input type="number" step="10" min="0" max="10000" id="co2-max" placeholder="上限">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label><i class="tag-dot"></i>浇水安全（秒）</label>
+                        <div class="input-pair">
+                            <input type="number" step="1" min="5" max="3600" id="pump-run" placeholder="单次最长">
+                            <span>~</span>
+                            <input type="number" step="1" min="0" max="86400" id="pump-cooldown" placeholder="冷却间隔">
                         </div>
                     </div>
                     <div class="button-row">
