@@ -314,7 +314,93 @@ void uploadReading() {
   http.end();
 }
 
-void pollCommands() { /* Task 9 实现 */ }
+void queueAck(int id, bool ok, const char* message) {
+  if (commandAckCount >= MAX_COMMAND_ACKS) return;
+  commandAcks[commandAckCount++] = {id, ok, String(message)};
+}
+
+void startPumpManual(int target = PWM_MAX) {
+  pumpMode = PUMP_MANUAL;
+  pumpTarget = target;
+  pumpRunning = true;
+  pumpStartTime = millis();
+}
+
+void stopPump() {
+  pumpRunning = false;
+  pumpTarget = 0;
+  pumpSpeed = 0;
+  setPump(0);
+}
+
+void pollCommands() {
+  String url = String("http://") + BACKEND_HOST + ":" + BACKEND_PORT + "/api/esp32/commands?device_id=" + DEVICE_ID;
+  HTTPClient http;
+  http.setTimeout(HTTP_TIMEOUT_MS);
+  http.begin(url);
+  int code = http.GET();
+  if (code != 200) { http.end(); return; }
+
+  StaticJsonDocument<2048> doc;
+  DeserializationError err = deserializeJson(doc, http.getString());
+  http.end();
+  if (err) return;
+
+  JsonArray commands = doc["data"]["commands"];
+  for (JsonObject cmd : commands) {
+    int id = cmd["id"] | 0;
+    const char* name = cmd["command"] | "";
+    JsonObjectConst params = cmd["params"];
+    const char* mode = params["mode"] | "";
+
+    if (strcmp(name, "set_led") == 0) {
+      if (strcmp(mode, "auto") == 0) {
+        ledMode = LED_AUTO;
+      } else if (strcmp(mode, "manual") == 0) {
+        ledMode = LED_MANUAL;
+        ledTarget = map((int)params["brightness"], 0, 100, 0, PWM_MAX);
+      } else if (strcmp(mode, "off") == 0) {
+        ledMode = LED_OFF;
+        ledBrightness = 0;
+        setLED(0);
+      } else {
+        queueAck(id, false, "invalid mode");
+        continue;
+      }
+      queueAck(id, true, "");
+    } else if (strcmp(name, "set_fan") == 0) {
+      if (strcmp(mode, "auto") == 0) {
+        fanMode = FAN_AUTO;
+      } else if (strcmp(mode, "manual") == 0) {
+        fanMode = FAN_MANUAL;
+        fanTarget = map((int)params["speed"], 0, 100, 0, PWM_MAX);
+      } else if (strcmp(mode, "off") == 0) {
+        fanMode = FAN_OFF;
+        fanSpeed = 0;
+        setFan(0);
+      } else {
+        queueAck(id, false, "invalid mode");
+        continue;
+      }
+      queueAck(id, true, "");
+    } else if (strcmp(name, "set_pump") == 0) {
+      if (strcmp(mode, "auto") == 0) {
+        pumpMode = PUMP_AUTO;
+      } else if (strcmp(mode, "manual") == 0) {
+        startPumpManual(map((int)params["speed"], 0, 100, 0, PWM_MAX));
+      } else if (strcmp(mode, "off") == 0) {
+        pumpMode = PUMP_OFF;
+        stopPump();
+      } else {
+        queueAck(id, false, "invalid mode");
+        continue;
+      }
+      queueAck(id, true, "");
+    } else {
+      queueAck(id, false, "unknown command");
+    }
+  }
+}
 
 void handleNetTick() {
   ensureWiFi();
@@ -573,18 +659,11 @@ void dispatchVoice(int cmd) {
       setFan(0);
       break;
     case VA_PUMP_ON:
-      if (pumpMode == PUMP_OFF) pumpSpeed = 0;
-      pumpMode   = PUMP_MANUAL;
-      pumpTarget = PWM_MAX;
-      pumpRunning = true;
-      pumpStartTime = millis();
+      startPumpManual();
       break;
     case VA_PUMP_OFF:
-      pumpMode  = PUMP_OFF;
-      pumpSpeed = 0;
-      pumpTarget = 0;
-      pumpRunning = false;
-      setPump(0);
+      pumpMode = PUMP_OFF;
+      stopPump();
       break;
     case VA_STATUS:
       printStatus();
@@ -724,8 +803,8 @@ void handleSerial() {
   // ---- 水泵 ----
   else if (cu=="PUMP AUTO")   { pumpMode=PUMP_AUTO; Serial.println("→ 水泵: 自动浇灌"); }
   else if (cu=="PUMP MANUAL") { pumpMode=PUMP_MANUAL; if(pumpSpeed==0)pumpTarget=2048; Serial.println("→ 水泵: 手动"); }
-  else if (cu=="PUMP OFF")    { pumpMode=PUMP_OFF; pumpSpeed=0; pumpTarget=0; pumpRunning=false; setPump(0); Serial.println("→ 水泵: 关闭"); }
-  else if (cu=="PUMP ON")     { pumpMode=PUMP_MANUAL; pumpTarget=(pumpSpeed>0)?pumpSpeed:4095; Serial.println("→ 水泵: 开启(全速)"); }
+  else if (cu=="PUMP OFF")    { pumpMode=PUMP_OFF; stopPump(); Serial.println("→ 水泵: 关闭"); }
+  else if (cu=="PUMP ON")     { startPumpManual(); Serial.println("→ 水泵: 开启(全速)"); }
 
   // ---- LED阈值（百分比）----
   else if (cu.startsWith("SET DARK ")) {
