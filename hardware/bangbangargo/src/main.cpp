@@ -1,5 +1,8 @@
 #include <Arduino.h>
 #include <DHT.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
 
 // ============================================================
 //  智能环境控制系统  v3.0
@@ -23,6 +26,16 @@
 //             TX1→GPIO13  RX1→GPIO14  (交叉!)
 //
 // ============================================================
+
+// ===================== 网络配置 =====================
+const char* WIFI_SSID       = "替换为WiFi名称";
+const char* WIFI_PASSWORD   = "替换为WiFi密码";
+const char* BACKEND_HOST    = "10.191.39.225";
+const int   BACKEND_PORT    = 5000;
+const char* DEVICE_ID       = "Agri_IoT_002";
+#define NET_INTERVAL_MS   5000
+#define HTTP_TIMEOUT_MS   2000
+#define WIFI_RETRY_MS     10000
 
 // ===================== 引脚定义 =====================
 #define LED_PIN         5
@@ -82,27 +95,20 @@ int LEDC_CH_LED, LEDC_CH_FAN, LEDC_CH_PUMP;
 #define LDR_SAMPLES     10
 #define SOIL_SAMPLES    10
 
-// ===================== 默认阈值 =====================
-// 光敏(LDR): 反逻辑 → 暗=读数高(~4094), 亮=读数低(~659)
-int darkThreshold     = 3500;
-int brightThreshold   = 800;
-
-// CO₂ (ppm)
-int co2LowThreshold   = 600;
-int co2HighThreshold  = 1500;
-
-// 温度 (°C)
-float tempLowThreshold  = 28.0f;
-float tempHighThreshold = 35.0f;
-
-// 土壤湿度 (电阻式: 干=读数高, 湿=读数低)
-int soilDryThreshold  = 2800;   // ≥此值→土壤干燥，需要浇水
-int soilWetThreshold  = 1500;   // ≤此值→土壤湿润，停止浇水
+// ===================== 默认阈值（百分比语义：越大越亮 / 越湿）=====================
+int brightnessMinPercent = 15;
+int brightnessMaxPercent = 80;
+int co2LowThreshold      = 600;
+int co2HighThreshold     = 1500;
+float tempLowThreshold   = 28.0f;
+float tempHighThreshold  = 35.0f;
+int soilMinPercent       = 30;
+int soilMaxPercent       = 70;
 // 中间范围保持当前状态(滞回)，避免频繁启停
 
-// 浇灌安全限制
-#define PUMP_MAX_RUN_MS   30000   // 单次最长浇水30秒(防洪水)
-#define WATER_COOLDOWN_MS 600000  // 两次浇水最小间隔10分钟(防烂根)
+// 浇灌安全限制（秒）
+int pumpMaxRunSeconds   = 30;
+int pumpCooldownSeconds = 600;
 
 // 自动上报
 #define REPORT_INTERVAL   30000   // 默认每30秒自动汇报一次
@@ -190,6 +196,39 @@ unsigned long lastBlinkTime = 0;
 bool      blinkState    = false;
 unsigned long lastAutoTime  = 0;
 
+// ===================== 网络状态 =====================
+struct CommandAck { int id; bool ok; String message; };
+const int MAX_COMMAND_ACKS = 8;
+CommandAck commandAcks[MAX_COMMAND_ACKS];
+int commandAckCount = 0;
+
+bool wifiReady = false;
+unsigned long lastNetTime = 0;
+unsigned long lastWifiRetry = 0;
+
+// ===================== 单位换算与模式命名 =====================
+int rawToPercentInverted(int raw) {
+  long clamped = constrain(raw, 0, ADC_MAX);
+  return constrain((int)(100 - clamped * 100L / ADC_MAX), 0, 100);
+}
+int ldrPercent()  { return rawToPercentInverted((int)smoothLdr); }
+int soilPercent() { return rawToPercentInverted((int)smoothSoil); }
+
+const char* ledModeName() {
+  switch (ledMode) {
+    case LED_AUTO: return "auto";
+    case LED_MANUAL: return "manual";
+    case LED_OFF: return "off";
+    case LED_BREATHE: return "breathe";
+    default: return "blink";
+  }
+}
+const char* actuatorModeName(int mode, int autoMode, int manualMode) {
+  if (mode == autoMode) return "auto";
+  if (mode == manualMode) return "manual";
+  return "off";
+}
+
 // ===================== 函数声明 =====================
 void setLED(int d);          void setFan(int d);        void setPump(int d);
 int  readLDR();              int  readSoil();
@@ -198,6 +237,93 @@ void handleLEDAuto();        void handleFANAuto();      void handlePUMPAuto();
 void handleLEDBreathe();     void handleLEDBlink();
 void handleSerial();         void printStatus();        void printHelp();
 void autoReportTick();       bool readVoice();          void dispatchVoice(int cmd);
+void ensureWiFi();           void uploadReading();      void pollCommands();
+void handleNetTick();        void applyThresholdJson(JsonObjectConst t);
+
+void ensureWiFi() {
+  if (WiFi.status() == WL_CONNECTED) { wifiReady = true; return; }
+  wifiReady = false;
+  if (millis() - lastWifiRetry < WIFI_RETRY_MS) return;
+  lastWifiRetry = millis();
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+}
+
+void applyThresholdJson(JsonObjectConst t) {
+  if (t.containsKey("brightness_min")) brightnessMinPercent = t["brightness_min"].as<int>();
+  if (t.containsKey("brightness_max")) brightnessMaxPercent = t["brightness_max"].as<int>();
+  if (t.containsKey("co2_min")) co2LowThreshold = t["co2_min"].as<int>();
+  if (t.containsKey("co2_max")) co2HighThreshold = t["co2_max"].as<int>();
+  if (t.containsKey("env_temp_min")) tempLowThreshold = t["env_temp_min"].as<float>();
+  if (t.containsKey("env_temp_max")) tempHighThreshold = t["env_temp_max"].as<float>();
+  if (t.containsKey("soil_humidity_min")) soilMinPercent = (int)t["soil_humidity_min"].as<float>();
+  if (t.containsKey("soil_humidity_max")) soilMaxPercent = (int)t["soil_humidity_max"].as<float>();
+  if (t.containsKey("pump_max_run_seconds")) pumpMaxRunSeconds = t["pump_max_run_seconds"].as<int>();
+  if (t.containsKey("pump_cooldown_seconds")) pumpCooldownSeconds = t["pump_cooldown_seconds"].as<int>();
+}
+
+void uploadReading() {
+  if (!dhtOnline) { Serial.println("DHT11 无效，跳过上传"); return; }
+
+  StaticJsonDocument<1024> doc;
+  doc["device_id"] = DEVICE_ID;
+  doc["soil_humidity"] = soilPercent();
+  doc["env_temperature"] = temperature;
+  doc["env_humidity"] = humidity;
+  doc["brightness"] = ldrPercent();
+  doc["timestamp"] = millis();
+  if (jw01WarmedUp && jw01Online) doc["co2_ppm"] = co2ppm;
+  else doc["co2_ppm"] = nullptr;
+
+  doc["led_mode"] = ledModeName();
+  doc["led_brightness"] = ledBrightness * 100 / PWM_MAX;
+  doc["fan_mode"] = actuatorModeName(fanMode, FAN_AUTO, FAN_MANUAL);
+  doc["fan_speed"] = fanSpeed * 100 / PWM_MAX;
+  doc["pump_mode"] = actuatorModeName(pumpMode, PUMP_AUTO, PUMP_MANUAL);
+  doc["pump_speed"] = pumpSpeed * 100 / PWM_MAX;
+
+  JsonArray acks = doc.createNestedArray("command_acks");
+  for (int i = 0; i < commandAckCount; i++) {
+    JsonObject ack = acks.createNestedObject();
+    ack["id"] = commandAcks[i].id;
+    ack["status"] = commandAcks[i].ok ? "executed" : "failed";
+    if (commandAcks[i].message.length() > 0) ack["message"] = commandAcks[i].message;
+  }
+
+  String url = String("http://") + BACKEND_HOST + ":" + BACKEND_PORT + "/api/esp32/upload";
+  HTTPClient http;
+  http.setTimeout(HTTP_TIMEOUT_MS);
+  http.begin(url);
+  http.addHeader("Content-Type", "application/json");
+
+  String payload;
+  serializeJson(doc, payload);
+  int code = http.POST(payload);
+  if (code == 200) {
+    StaticJsonDocument<1024> resDoc;
+    DeserializationError err = deserializeJson(resDoc, http.getString());
+    if (!err) {
+      JsonObjectConst current = resDoc["current_threshold"];
+      if (!current.isNull()) applyThresholdJson(current);
+    }
+    commandAckCount = 0;
+    Serial.println("上传完成");
+  } else {
+    Serial.printf("上传失败: HTTP %d\n", code);
+  }
+  http.end();
+}
+
+void pollCommands() { /* Task 9 实现 */ }
+
+void handleNetTick() {
+  ensureWiFi();
+  if (!wifiReady) return;
+  if (millis() - lastNetTime < NET_INTERVAL_MS) return;
+  lastNetTime = millis();
+  uploadReading();
+  pollCommands();
+}
 
 // ============================================================
 void setup() {
@@ -241,11 +367,13 @@ void setup() {
   Serial.println("✓ 系统就绪，全部自动运行中");
   Serial.printf("  🎤 语音: 说\"你好小亚\"唤醒 | VOICERAW 诊断\n");
   Serial.printf("  📡 自动上报: 每%ds | REPORT OFF 关闭\n", reportInterval);
-  Serial.printf("  💡 暗阈=%d 亮阈=%d | CO₂:%d-%dppm | 干阈=%d 湿阈=%d\n",
-    darkThreshold, brightThreshold, co2LowThreshold, co2HighThreshold,
-    soilDryThreshold, soilWetThreshold);
-  Serial.printf("  LDR=%.0f | CO₂=%d | 土壤=%.0f | 温度=%.1f°C 湿度=%.1f%%\n\n",
-    smoothLdr, co2ppm, smoothSoil, temperature, humidity);
+  Serial.printf("  💡 暗阈=%d%% 亮阈=%d%% | CO₂:%d-%dppm | 土壤下限=%d%% 上限=%d%%\n",
+    brightnessMinPercent, brightnessMaxPercent, co2LowThreshold, co2HighThreshold,
+    soilMinPercent, soilMaxPercent);
+  Serial.printf("  LDR=%d%% | CO₂=%d | 土壤=%d%% | 温度=%.1f°C 湿度=%.1f%%\n\n",
+    ldrPercent(), co2ppm, soilPercent(), temperature, humidity);
+
+  ensureWiFi();
 }
 
 // ============================================================
@@ -303,6 +431,8 @@ void loop() {
       break;
     case PUMP_OFF: break;
   }
+
+  handleNetTick();
 }
 
 // ===================== 硬件驱动 =====================
@@ -464,18 +594,18 @@ void dispatchVoice(int cmd) {
   }
 
   // 回显状态行
-  int ldr = (int)smoothLdr, soil = (int)smoothSoil;
-  Serial.printf("  → LED:%d%% 风扇:%d%% 水泵:%d%% | LDR:%d CO₂:%d 土壤:%d 温度:%.1f°C\n",
+  int ldr = ldrPercent(), soil = soilPercent();
+  Serial.printf("  → LED:%d%% 风扇:%d%% 水泵:%d%% | LDR:%d%% CO₂:%d 土壤:%d%% 温度:%.1f°C\n",
     ledBrightness*100/PWM_MAX, fanSpeed*100/PWM_MAX, pumpSpeed*100/PWM_MAX,
     ldr, co2ppm, soil, temperature);
 }
 
 // ===================== LED 自动补光 =====================
 void handleLEDAuto() {
-  int ldr = readLDR();
-  if (ldr >= darkThreshold)      ledTarget = PWM_MAX;
-  else if (ldr <= brightThreshold) ledTarget = 0;
-  else { ledTarget = map(ldr, brightThreshold, darkThreshold, 0, PWM_MAX); ledTarget = constrain(ledTarget, 0, PWM_MAX); }
+  int b = ldrPercent();
+  if (b <= brightnessMinPercent) ledTarget = PWM_MAX;
+  else if (b >= brightnessMaxPercent) ledTarget = 0;
+  else { ledTarget = map(b, brightnessMinPercent, brightnessMaxPercent, PWM_MAX, 0); ledTarget = constrain(ledTarget, 0, PWM_MAX); }
   if (ledBrightness != ledTarget) {
     int s = FADE_STEP*2, d = ledTarget - ledBrightness;
     if (abs(d) < s) ledBrightness = ledTarget;
@@ -511,11 +641,11 @@ void handleFANAuto() {
 
 // ===================== 水泵自动浇灌 =====================
 void handlePUMPAuto() {
-  int soil = readSoil();
+  int soil = soilPercent();
   unsigned long now = millis();
 
   // 安全保护：单次运行超时 → 强制停止
-  if (pumpRunning && (now - pumpStartTime >= PUMP_MAX_RUN_MS)) {
+  if (pumpRunning && (now - pumpStartTime >= (unsigned long)pumpMaxRunSeconds * 1000UL)) {
     pumpTarget = 0;
     pumpRunning = false;
     lastWaterTime = now;
@@ -525,25 +655,25 @@ void handlePUMPAuto() {
   }
 
   if (!pumpRunning) {
-    // 冷却期检查
-    if (now - lastWaterTime < WATER_COOLDOWN_MS) return;
+    // 冷却期检查（0 表示不等待）
+    if (pumpCooldownSeconds > 0 && now - lastWaterTime < (unsigned long)pumpCooldownSeconds * 1000UL) return;
 
-    // 土壤干燥 → 启动浇水
-    if (soil >= soilDryThreshold) {
+    // 土壤过干 → 启动浇水
+    if (soil <= soilMinPercent) {
       pumpTarget = PWM_MAX;     // 全速抽水
       pumpRunning = true;
       pumpStartTime = now;
-      Serial.printf("💧 自动浇水开始 (土壤:%d ≥ 干阈:%d)\n", soil, soilDryThreshold);
+      Serial.printf("💧 自动浇水开始 (土壤:%d%% ≤ 下限:%d%%)\n", soil, soilMinPercent);
     }
   }
   else {
-    // 正在浇水 → 土壤湿了或低于湿阈就停
-    if (soil <= soilWetThreshold) {
+    // 正在浇水 → 土壤够湿就停
+    if (soil >= soilMaxPercent) {
       pumpTarget = 0;
       pumpRunning = false;
       lastWaterTime = now;
       setPump(0);
-      Serial.printf("💧 浇水完成 (土壤:%d ≤ 湿阈:%d)\n", soil, soilWetThreshold);
+      Serial.printf("💧 浇水完成 (土壤:%d%% ≥ 上限:%d%%)\n", soil, soilMaxPercent);
     }
   }
 
@@ -597,16 +727,16 @@ void handleSerial() {
   else if (cu=="PUMP OFF")    { pumpMode=PUMP_OFF; pumpSpeed=0; pumpTarget=0; pumpRunning=false; setPump(0); Serial.println("→ 水泵: 关闭"); }
   else if (cu=="PUMP ON")     { pumpMode=PUMP_MANUAL; pumpTarget=(pumpSpeed>0)?pumpSpeed:4095; Serial.println("→ 水泵: 开启(全速)"); }
 
-  // ---- LED阈值 ----
+  // ---- LED阈值（百分比）----
   else if (cu.startsWith("SET DARK ")) {
     int v=cmd.substring(9).toInt();
-    if(v>brightThreshold&&v<=ADC_MAX){darkThreshold=v;Serial.printf("→ 暗阈值:%d\n",darkThreshold);}
-    else Serial.printf("✗ 须>%d且≤%d\n",brightThreshold,ADC_MAX);
+    if(v>=0&&v<brightnessMaxPercent){brightnessMinPercent=v;Serial.printf("→ 暗阈值:%d%%\n",brightnessMinPercent);}
+    else Serial.printf("✗ 须<%d且≥0\n",brightnessMaxPercent);
   }
   else if (cu.startsWith("SET BRIGHT ")) {
     int v=cmd.substring(11).toInt();
-    if(v<darkThreshold&&v>=0){brightThreshold=v;Serial.printf("→ 亮阈值:%d\n",brightThreshold);}
-    else Serial.printf("✗ 须<%d且≥0\n",darkThreshold);
+    if(v>brightnessMinPercent&&v<=100){brightnessMaxPercent=v;Serial.printf("→ 亮阈值:%d%%\n",brightnessMaxPercent);}
+    else Serial.printf("✗ 须>%d且≤100\n",brightnessMinPercent);
   }
 
   // ---- CO₂阈值 ----
@@ -633,16 +763,16 @@ void handleSerial() {
     else Serial.printf("✗ 须>%.0f\n",tempLowThreshold);
   }
 
-  // ---- 土壤阈值 ----
+  // ---- 土壤阈值（百分比，越大越湿）----
   else if (cu.startsWith("SET DRY ")) {
     int v=cmd.substring(8).toInt();
-    if(v>soilWetThreshold&&v<=ADC_MAX){soilDryThreshold=v;Serial.printf("→ 干燥阈值:%d\n",soilDryThreshold);}
-    else Serial.printf("✗ 须>%d且≤%d\n",soilWetThreshold,ADC_MAX);
+    if(v>=0&&v<soilMaxPercent){soilMinPercent=v;Serial.printf("→ 浇水下限:%d%%\n",soilMinPercent);}
+    else Serial.printf("✗ 须<%d且≥0\n",soilMaxPercent);
   }
   else if (cu.startsWith("SET WET ")) {
     int v=cmd.substring(8).toInt();
-    if(v<soilDryThreshold&&v>=0){soilWetThreshold=v;Serial.printf("→ 湿润阈值:%d\n",soilWetThreshold);}
-    else Serial.printf("✗ 须<%d且≥0\n",soilDryThreshold);
+    if(v>soilMinPercent&&v<=100){soilMaxPercent=v;Serial.printf("→ 浇水上限:%d%%\n",soilMaxPercent);}
+    else Serial.printf("✗ 须>%d且≤100\n",soilMinPercent);
   }
 
   // ---- 综合 ----
@@ -675,8 +805,8 @@ void handleSerial() {
 
   // ---- 诊断 ----
   else if (cu=="SOIL"||cu=="MOISTURE") {
-    int s=readSoil();
-    Serial.printf("🌱 土壤湿度: %d/%d  [干阈:%d 湿阈:%d]\n",s,ADC_MAX,soilDryThreshold,soilWetThreshold);
+    int s=soilPercent();
+    Serial.printf("🌱 土壤湿度: %d%%  [下限:%d%% 上限:%d%%]\n",s,soilMinPercent,soilMaxPercent);
   }
   else if (cu=="TEMP"||cu=="DHT") {
     readDHT();
@@ -768,7 +898,7 @@ void handleSerial() {
 
 // ===================== STATUS =====================
 void printStatus() {
-  int ldr=readLDR(), soil=readSoil();
+  int ldr=ldrPercent(), soil=soilPercent();
   readDHT();
 
   auto modeName = [](int m, const char** names)->const char*{return names[m];};
@@ -785,8 +915,8 @@ void printStatus() {
   if(pumpMode==PUMP_OFF) pumpS="关闭";
   else if(pumpRunning) {static char pbuf[20];snprintf(pbuf,sizeof(pbuf),"运行中 %lus",(millis()-pumpStartTime)/1000);pumpS=pbuf;}
   else {
-    unsigned long cd=WATER_COOLDOWN_MS-(millis()-lastWaterTime);
-    if(cd>0&&cd<WATER_COOLDOWN_MS){static char cbuf[20];snprintf(cbuf,sizeof(cbuf),"冷却..%lus",cd/1000);pumpS=cbuf;}
+    unsigned long cd=(unsigned long)pumpCooldownSeconds*1000UL-(millis()-lastWaterTime);
+    if(cd>0&&cd<(unsigned long)pumpCooldownSeconds*1000UL){static char cbuf[20];snprintf(cbuf,sizeof(cbuf),"冷却..%lus",cd/1000);pumpS=cbuf;}
     else pumpS="待命";
   }
 
@@ -794,7 +924,7 @@ void printStatus() {
   Serial.println("║     智能环境控制系统 v3.0             ║");
   Serial.println("╠══════════════════════════════════════╣");
   Serial.printf("║ 💡 LED: %s  亮度:%3.0f%%\n",ledN[ledMode],ledBrightness/(float)PWM_MAX*100);
-  Serial.printf("║    环境光:%d [暗:%d 亮:%d]\n",ldr,darkThreshold,brightThreshold);
+  Serial.printf("║    环境光:%d%% [暗:%d%% 亮:%d%%]\n",ldr,brightnessMinPercent,brightnessMaxPercent);
   Serial.println("╠══════════════════════════════════════╣");
   Serial.printf("║ 🌬️ 风扇: %s  转速:%3.0f%%\n",fanN[fanMode],fanSpeed/(float)PWM_MAX*100);
   Serial.printf("║    CO₂:%dppm TVOC:%d 甲醛:%d [%s]\n",co2ppm,tvocPpb,ch2oPpb,jw01S);
@@ -803,7 +933,7 @@ void printStatus() {
   Serial.printf("║    温控:%d~%d°C\n",(int)tempLowThreshold,(int)tempHighThreshold);
   Serial.println("╠══════════════════════════════════════╣");
   Serial.printf("║ 💧 水泵: %s  [%s]\n",pumpN[pumpMode],pumpS);
-  Serial.printf("║    土壤:%d [干:%d 湿:%d] 转速:%3.0f%%\n",soil,soilDryThreshold,soilWetThreshold,pumpSpeed/(float)PWM_MAX*100);
+  Serial.printf("║    土壤:%d%% [下限:%d%% 上限:%d%%] 转速:%3.0f%%\n",soil,soilMinPercent,soilMaxPercent,pumpSpeed/(float)PWM_MAX*100);
   Serial.println("╠══════════════════════════════════════╣");
   Serial.printf("║ 引脚:LED→%d LDR→%d FAN→%d DHT→%d\n",LED_PIN,LDR_PIN,FAN_PIN,DHT_PIN);
   Serial.printf("║      JW01→%d/%d PUMP→%d/%d SOIL→%d\n",JW01_RX_PIN,JW01_TX_PIN,PUMP_INA,PUMP_INB,SOIL_PIN);
@@ -849,8 +979,8 @@ void autoReportTick() {
   if (now - lastReportTime < (unsigned long)reportInterval * 1000) return;
   lastReportTime = now;
 
-  int ldr  = readLDR();
-  int soil = readSoil();
+  int ldr  = ldrPercent();
+  int soil = soilPercent();
 
   // 用长度计算对齐，兼容中文终端
   Serial.println("──────────────────────────────────────────────────");
@@ -877,8 +1007,8 @@ void autoReportTick() {
   if (pumpMode == PUMP_OFF) pumpState = "关闭";
   else if (pumpRunning)     pumpState = "▶浇水中";
   else {
-    unsigned long cd = WATER_COOLDOWN_MS - (millis() - lastWaterTime);
-    pumpState = (cd > 0 && cd < WATER_COOLDOWN_MS) ? "冷却中" : "待命";
+    unsigned long cd = (unsigned long)pumpCooldownSeconds*1000UL - (millis() - lastWaterTime);
+    pumpState = (cd > 0 && cd < (unsigned long)pumpCooldownSeconds*1000UL) ? "冷却中" : "待命";
   }
   Serial.printf("  💧 水泵:%3d%%  土壤:%-4d  湿度:%.1f%%  [%s]\n",
     pumpPct, soil, humidity, pumpState);
@@ -900,11 +1030,11 @@ void autoReportTick() {
   if (abs(co2ppm - lastReportedCO2) > 300 && co2ppm > 1000) {
     Serial.printf("  ⚠️ CO₂ 飙升: %d → %d ppm!\n", lastReportedCO2, co2ppm);
   }
-  if (abs(ldr - lastReportedLDR) > 1000) {
-    Serial.printf("  💡 光线突变: %d → %d\n", lastReportedLDR, ldr);
+  if (abs(ldr - lastReportedLDR) > 20) {
+    Serial.printf("  💡 光线突变: %d%% → %d%%\n", lastReportedLDR, ldr);
   }
-  if (abs(soil - lastReportedSoil) > 800) {
-    Serial.printf("  🌱 土壤湿度变化: %d → %d\n", lastReportedSoil, soil);
+  if (abs(soil - lastReportedSoil) > 15) {
+    Serial.printf("  🌱 土壤湿度变化: %d%% → %d%%\n", lastReportedSoil, soil);
   }
   if (!lastPumpRunning && pumpRunning) {
     Serial.printf("  💧>>> 水泵启动! 土壤:%d\n", soil);
