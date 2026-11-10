@@ -335,7 +335,40 @@
                     <p class="section-eyebrow">ACTUATOR</p>
                     <h3>执行器控制</h3>
                 </div>
-                <div class="control-box">
+                <div class="control-box" id="actuator-new" hidden>
+                    <div class="actuator-row" data-actuator="led">
+                        <span class="actuator-name">💡 补光</span>
+                        <div class="chip-row" data-mode-group="led">
+                            <button type="button" class="chip" data-mode="auto">自动</button>
+                            <button type="button" class="chip" data-mode="manual">手动</button>
+                            <button type="button" class="chip" data-mode="off">关闭</button>
+                        </div>
+                        <input type="range" min="0" max="100" step="1" data-speed="led">
+                        <span class="actuator-read" data-read="led">--</span>
+                    </div>
+                    <div class="actuator-row" data-actuator="fan">
+                        <span class="actuator-name">🌬 风扇</span>
+                        <div class="chip-row" data-mode-group="fan">
+                            <button type="button" class="chip" data-mode="auto">自动</button>
+                            <button type="button" class="chip" data-mode="manual">手动</button>
+                            <button type="button" class="chip" data-mode="off">关闭</button>
+                        </div>
+                        <input type="range" min="0" max="100" step="1" data-speed="fan">
+                        <span class="actuator-read" data-read="fan">--</span>
+                    </div>
+                    <div class="actuator-row" data-actuator="pump">
+                        <span class="actuator-name">💧 水泵</span>
+                        <div class="chip-row" data-mode-group="pump">
+                            <button type="button" class="chip" data-mode="auto">自动</button>
+                            <button type="button" class="chip" data-mode="manual">手动</button>
+                            <button type="button" class="chip" data-mode="off">关闭</button>
+                        </div>
+                        <input type="range" min="0" max="100" step="1" data-speed="pump">
+                        <span class="actuator-read" data-read="pump">--</span>
+                    </div>
+                    <div class="control-meta" id="actuator-meta">最近指令：--</div>
+                </div>
+                <div class="control-box" id="actuator-legacy">
                     <div class="control-row">
                         <span>控制模式</span>
                         <div class="chip-row" id="mode-switch">

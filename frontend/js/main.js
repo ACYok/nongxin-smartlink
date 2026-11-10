@@ -191,6 +191,27 @@ function bindEvents() {
     document.getElementById("light-switch").addEventListener("change", (event) => {
         sendCommand("set_light", { state: event.target.checked ? "on" : "off" });
     });
+
+    document.querySelectorAll("#actuator-new [data-mode-group]").forEach((group) => {
+        const name = group.dataset.modeGroup;
+        group.querySelectorAll(".chip").forEach((chip) => {
+            chip.addEventListener("click", () => {
+                if (name === "led") sendCommand("set_led", { mode: chip.dataset.mode });
+                else if (name === "fan") sendCommand("set_fan", { mode: chip.dataset.mode });
+                else sendCommand("set_pump", { mode: chip.dataset.mode });
+            });
+        });
+    });
+
+    document.querySelectorAll("#actuator-new [data-speed]").forEach((slider) => {
+        const name = slider.dataset.speed;
+        slider.addEventListener("change", () => {
+            const value = Number.parseInt(slider.value, 10);
+            if (name === "led") sendCommand("set_led", { mode: "manual", brightness: value });
+            else if (name === "fan") sendCommand("set_fan", { mode: "manual", speed: value });
+            else sendCommand("set_pump", { mode: "manual", speed: value });
+        });
+    });
     document.getElementById("alert-banner-view").addEventListener("click", viewAlertsFromBanner);
     document.getElementById("alert-banner-close").addEventListener("click", closeAlertBanner);
 
@@ -447,6 +468,9 @@ function applyWriteAvailability() {
     document.querySelectorAll("#mode-switch .chip").forEach((el) => {
         el.disabled = offline;
     });
+    document.querySelectorAll("#actuator-new .chip, #actuator-new input[type=range]").forEach((el) => {
+        if (state.connection !== "online") el.disabled = true;
+    });
     const mode = state.device?.control_mode || "";
     const lightSwitch = document.getElementById("light-switch");
     if (lightSwitch) lightSwitch.disabled = offline || mode !== "manual";
@@ -493,6 +517,14 @@ function renderHeroBadges(online, alerts) {
 
 function renderControl(data) {
     const device = data.device || {};
+    const isNewDevice = Boolean(device && (device.led_mode || device.fan_mode || device.pump_mode));
+    document.getElementById("actuator-new").hidden = !isNewDevice;
+    document.getElementById("actuator-legacy").hidden = isNewDevice;
+    if (isNewDevice) {
+        renderActuators(data);
+        return;
+    }
+
     const mode = device.control_mode || "";
     const light = device.light_state || "unknown";
     const command = data.latest_command;
@@ -512,6 +544,43 @@ function renderControl(data) {
     document.getElementById("control-meta").textContent =
         `控制模式：${modeLabel} · 补光灯：${lightLabel} · 最近指令：${commandLabel}` +
         (command?.result ? ` · ${command.result}` : "");
+}
+
+function renderActuators(data) {
+    const device = data.device || {};
+    const command = data.latest_command;
+    const online = state.connection === "online";
+    const rows = [
+        { name: "led", mode: device.led_mode || "", speed: device.led_brightness },
+        { name: "fan", mode: device.fan_mode || "", speed: device.fan_speed },
+        { name: "pump", mode: device.pump_mode || "", speed: device.pump_speed },
+    ];
+
+    rows.forEach(({ name, mode, speed }) => {
+        const specialLed = name === "led" && (mode === "breathe" || mode === "blink");
+        const group = document.querySelector(`#actuator-new [data-mode-group="${name}"]`);
+        group.querySelectorAll(".chip").forEach((chip) => {
+            chip.classList.toggle("is-active", chip.dataset.mode === mode);
+            chip.disabled = !online;
+        });
+
+        const slider = document.querySelector(`#actuator-new [data-speed="${name}"]`);
+        slider.value = speed ?? 0;
+        slider.disabled = !online || mode !== "manual" || specialLed;
+
+        let modeLabel = "未知";
+        if (specialLed) modeLabel = mode === "breathe" ? "呼吸灯" : "闪烁";
+        else if (mode === "manual") modeLabel = "手动";
+        else if (mode === "auto") modeLabel = "自动";
+        else if (mode === "off") modeLabel = "关闭";
+
+        const read = document.querySelector(`#actuator-new [data-read="${name}"]`);
+        read.textContent = specialLed ? modeLabel : `${modeLabel} · ${speed ?? 0}%`;
+    });
+
+    const commandLabel = command ? `${commandStatusLabel(command.status)}（#${command.id}）` : "--";
+    document.getElementById("actuator-meta").textContent =
+        `最近指令：${commandLabel}` + (command?.result ? ` · ${command.result}` : "");
 }
 
 function commandStatusLabel(status) {
