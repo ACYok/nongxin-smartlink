@@ -12,3 +12,4 @@ class SensorData(db.Model):
     brightness = db.Column(db.Integer, nullable=False)
     timestamp = db.Column(db.BigInteger, nullable=False)
     server_time = db.Column(db.DateTime, nullable=False)
+    co2_ppm = db.Column(db.Integer, nullable=True)
