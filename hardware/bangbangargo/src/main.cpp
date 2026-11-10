@@ -239,6 +239,7 @@ void handleSerial();         void printStatus();        void printHelp();
 void autoReportTick();       bool readVoice();          void dispatchVoice(int cmd);
 void ensureWiFi();           void uploadReading();      void pollCommands();
 void handleNetTick();        void applyThresholdJson(JsonObjectConst t);
+void enforcePumpSafety();
 
 void ensureWiFi() {
   if (WiFi.status() == WL_CONNECTED) { wifiReady = true; return; }
@@ -391,6 +392,7 @@ void pollCommands() {
       } else if (strcmp(mode, "off") == 0) {
         pumpMode = PUMP_OFF;
         stopPump();
+        lastWaterTime = millis();
       } else {
         queueAck(id, false, "invalid mode");
         continue;
@@ -409,6 +411,15 @@ void handleNetTick() {
   lastNetTime = millis();
   uploadReading();
   pollCommands();
+}
+
+void enforcePumpSafety() {
+  if (!pumpRunning) return;
+  if (millis() - pumpStartTime < (unsigned long)pumpMaxRunSeconds * 1000UL) return;
+  stopPump();
+  lastWaterTime = millis();
+  if (pumpMode == PUMP_MANUAL) pumpMode = PUMP_OFF;
+  Serial.println("⚠️ 水泵: 安全超时，强制停止！");
 }
 
 // ============================================================
@@ -469,6 +480,7 @@ void loop() {
   readDHT();
   readVoice();
   autoReportTick();
+  enforcePumpSafety();
 
   unsigned long now = millis();
   if (now - lastAutoTime < AUTO_INTERVAL) return;
@@ -664,6 +676,7 @@ void dispatchVoice(int cmd) {
     case VA_PUMP_OFF:
       pumpMode = PUMP_OFF;
       stopPump();
+      lastWaterTime = millis();
       break;
     case VA_STATUS:
       printStatus();
@@ -699,8 +712,8 @@ void handleFANAuto() {
   if (!jw01WarmedUp) {
     if (millis() - jw01StartTime >= JW01_WARMUP_MS) jw01WarmedUp = true;
   }
-  if (!jw01WarmedUp) { fanByCO2 = PWM_MAX/2; }
-  else if (!jw01Online || (millis()-lastJw01Time > JW01_TIMEOUT)) { fanByCO2 = PWM_MAX/2; jw01Online = false; }
+  if (!jw01WarmedUp) { fanByCO2 = 0; }
+  else if (!jw01Online || (millis()-lastJw01Time > JW01_TIMEOUT)) { fanByCO2 = 0; jw01Online = false; }
   else if (co2ppm <= co2LowThreshold)   fanByCO2 = 0;
   else if (co2ppm >= co2HighThreshold)  fanByCO2 = PWM_MAX;
   else { fanByCO2 = map(co2ppm, co2LowThreshold, co2HighThreshold, 0, PWM_MAX); fanByCO2 = constrain(fanByCO2, 0, PWM_MAX); }
@@ -722,16 +735,6 @@ void handleFANAuto() {
 void handlePUMPAuto() {
   int soil = soilPercent();
   unsigned long now = millis();
-
-  // 安全保护：单次运行超时 → 强制停止
-  if (pumpRunning && (now - pumpStartTime >= (unsigned long)pumpMaxRunSeconds * 1000UL)) {
-    pumpTarget = 0;
-    pumpRunning = false;
-    lastWaterTime = now;
-    setPump(0);
-    Serial.println("⚠️ 水泵: 安全超时，强制停止！");
-    return;
-  }
 
   if (!pumpRunning) {
     // 冷却期检查（0 表示不等待）
@@ -803,7 +806,7 @@ void handleSerial() {
   // ---- 水泵 ----
   else if (cu=="PUMP AUTO")   { pumpMode=PUMP_AUTO; Serial.println("→ 水泵: 自动浇灌"); }
   else if (cu=="PUMP MANUAL") { pumpMode=PUMP_MANUAL; if(pumpSpeed==0)pumpTarget=2048; Serial.println("→ 水泵: 手动"); }
-  else if (cu=="PUMP OFF")    { pumpMode=PUMP_OFF; stopPump(); Serial.println("→ 水泵: 关闭"); }
+  else if (cu=="PUMP OFF")    { pumpMode=PUMP_OFF; stopPump(); lastWaterTime=millis(); Serial.println("→ 水泵: 关闭"); }
   else if (cu=="PUMP ON")     { startPumpManual(); Serial.println("→ 水泵: 开启(全速)"); }
 
   // ---- LED阈值（百分比）----
