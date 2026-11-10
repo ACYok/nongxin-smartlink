@@ -16,6 +16,7 @@ const METRICS = [
     { key: "env_temperature", label: "环境温度", color: "#ff7a66", unit: "°C", decimals: 1, axis: 1, gaugeMax: 50 },
     { key: "env_humidity", label: "环境湿度", color: "#4fd8c4", unit: "%", decimals: 1, axis: 0, gaugeMax: 100 },
     { key: "brightness", label: "光照强度", color: "#ffc357", unit: "%", decimals: 0, axis: 0, gaugeMax: 100 },
+    { key: "co2_ppm", label: "CO₂ 浓度", color: "#a58bff", unit: "ppm", decimals: 0, axis: 2, gaugeMax: 3000 },
 ];
 
 const REPORT_METRICS = [
@@ -23,6 +24,7 @@ const REPORT_METRICS = [
     { key: "env_temperature", label: "环境温度", unit: "°C" },
     { key: "env_humidity", label: "环境湿度", unit: "%" },
     { key: "brightness", label: "光照强度", unit: "%" },
+    { key: "co2_ppm", label: "CO₂ 浓度", unit: "ppm" },
 ];
 
 const GAUGE_R = 40;
@@ -591,7 +593,8 @@ function applyRealtime(data, alerts) {
             return;
         }
 
-        const value = Number(data[metric.key]);
+        const raw = data[metric.key];
+        const value = raw == null ? NaN : Number(raw);
         const text = Number.isFinite(value) ? value.toFixed(metric.decimals) : "--";
 
         card.classList.toggle("is-alert", Boolean(alert));
@@ -623,7 +626,8 @@ function applyThreshold(threshold) {
     document.getElementById("thr-desc-soil_humidity").textContent = `阈值: ${threshold.soil_humidity_min} ~ ${threshold.soil_humidity_max}%`;
     document.getElementById("thr-desc-env_temperature").textContent = `阈值: ${threshold.env_temp_min} ~ ${threshold.env_temp_max}°C`;
     document.getElementById("thr-desc-env_humidity").textContent = `阈值: ${threshold.env_humidity_min} ~ ${threshold.env_humidity_max}%`;
-    document.getElementById("thr-desc-brightness").textContent = `补光阈值: ≤ ${threshold.brightness_min}%`;
+    document.getElementById("thr-desc-brightness").textContent = `补光阈值: ${threshold.brightness_min}% ~ ${threshold.brightness_max}%`;
+    document.getElementById("thr-desc-co2_ppm").textContent = `阈值: ${threshold.co2_min} ~ ${threshold.co2_max} ppm`;
 
     document.getElementById("threshold-updated-time").textContent = `最近更新: ${threshold.updated_time || "--"}`;
 
@@ -642,6 +646,7 @@ function renderThresholdBars(data) {
         env_temperature: state.threshold ? [state.threshold.env_temp_min, state.threshold.env_temp_max] : null,
         env_humidity: state.threshold ? [state.threshold.env_humidity_min, state.threshold.env_humidity_max] : null,
         brightness: state.threshold ? [0, state.threshold.brightness_min] : null,
+        co2_ppm: state.threshold ? [state.threshold.co2_min, state.threshold.co2_max] : null,
     };
 
     METRICS.forEach((metric) => {
@@ -661,7 +666,8 @@ function renderThresholdBars(data) {
         zone.style.width = `${((range[1] - range[0]) / scale) * 100}%`;
         zone.style.background = metric.color;
 
-        const value = data ? Number(data[metric.key]) : NaN;
+        const raw = data ? data[metric.key] : null;
+        const value = raw == null ? NaN : Number(raw);
         if (Number.isFinite(value)) {
             cursor.style.display = "block";
             cursor.style.left = `${Math.min(100, Math.max(0, (value / scale) * 100))}%`;
@@ -676,7 +682,11 @@ function renderThresholdBars(data) {
 function renderSparklines() {
     METRICS.forEach((metric) => {
         const svg = document.getElementById(`spark-${metric.key}`);
-        const points = state.historyRows.slice(-48).map((row) => Number(row[metric.key])).filter(Number.isFinite);
+        const points = state.historyRows.slice(-48)
+            .map((row) => row[metric.key])
+            .filter((value) => value != null)
+            .map((value) => Number(value))
+            .filter(Number.isFinite);
 
         if (points.length < 2) {
             svg.setAttribute("hidden", "");
@@ -729,7 +739,7 @@ function renderChart() {
                 textStyle: { color: "#5c6f60", fontSize: 15, fontWeight: "normal" },
             },
             xAxis: { show: false },
-            yAxis: [{ show: false }, { show: false }],
+            yAxis: [{ show: false }, { show: false }, { show: false }],
             series: [],
         }, true);
         return;
@@ -784,7 +794,7 @@ function renderChart() {
         legend: {
             show: false,
         },
-        grid: { left: "3%", right: "3.5%", top: 44, bottom: 76, containLabel: true },
+        grid: { left: "3%", right: "7%", top: 44, bottom: 76, containLabel: true },
         dataZoom: [
             { type: "inside", start: 0, end: 100 },
             { type: "slider", bottom: 18, height: 20, borderColor: "rgba(143,227,136,0.15)", backgroundColor: "rgba(255,255,255,0.03)", fillerColor: "rgba(143,227,136,0.12)", textStyle: { color: "#5c6f60" } },
@@ -812,6 +822,15 @@ function renderChart() {
                 name: "°C",
                 nameTextStyle: { color: "#5c6f60" },
                 scale: true,
+                axisLabel: { color: "#5c6f60", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
+                splitLine: { show: false },
+            },
+            {
+                type: "value",
+                name: "ppm",
+                nameTextStyle: { color: "#5c6f60" },
+                scale: true,
+                position: "right",
                 axisLabel: { color: "#5c6f60", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
                 splitLine: { show: false },
             },
@@ -843,7 +862,9 @@ function thresholdLines(metric) {
         case "env_humidity":
             return [mk(t.env_humidity_min, "湿度下限"), mk(t.env_humidity_max, "湿度上限")];
         case "brightness":
-            return [mk(t.brightness_min, "补光阈值")];
+            return [mk(t.brightness_min, "补光下限"), mk(t.brightness_max, "补光上限")];
+        case "co2_ppm":
+            return [mk(t.co2_min, "CO₂下限"), mk(t.co2_max, "CO₂上限")];
         default:
             return [];
     }
@@ -865,6 +886,7 @@ function applySummary(summary) {
     setInsight("summary-humidity", metrics.env_humidity, "%", summary.trend?.env_humidity);
     setInsight("summary-soil", metrics.soil_humidity, "%", summary.trend?.soil_humidity);
     setInsight("summary-brightness", metrics.brightness, "%", summary.trend?.brightness);
+    setInsight("summary-co2", metrics.co2_ppm, "ppm", summary.trend?.co2_ppm);
 
     const analysisList = document.getElementById("analysis-list");
     if (!summary.sample_count) {
@@ -891,7 +913,7 @@ function setInsight(id, metric, suffix, trend) {
     const valueEl = document.getElementById(id);
     const detailEl = document.getElementById(`${id}-detail`);
 
-    if (!metric) {
+    if (!metric || metric.avg == null) {
         valueEl.textContent = "--";
         detailEl.textContent = "等待统计数据";
         return;
@@ -1348,7 +1370,7 @@ function renderEmptyDashboard() {
     renderDeviceProfile(null);
     applyRealtime(null, []);
     applyHistory([]);
-    ["summary-temp", "summary-humidity", "summary-soil", "summary-brightness"].forEach((id) => {
+    ["summary-temp", "summary-humidity", "summary-soil", "summary-brightness", "summary-co2"].forEach((id) => {
         document.getElementById(id).textContent = "--";
         document.getElementById(`${id}-detail`).textContent = "等待统计数据";
     });

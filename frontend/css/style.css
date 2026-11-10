@@ -173,6 +173,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .env-temp { color: var(--c-temp); }
 .env-humidity { color: var(--c-hum); }
 .brightness { color: var(--c-light); }
+.insight-label.co2 { color: #a58bff; }
 
 .tag-dot {
     display: inline-block;
