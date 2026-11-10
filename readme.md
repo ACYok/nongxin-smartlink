@@ -8,40 +8,45 @@
 
 ## 一、项目简介
 
-系统以 ESP32 作为数据采集终端，实时采集 **土壤湿度、环境温度、环境湿度、光照强度** 四项指标，通过 WiFi 定时上报到 Flask 后端；后端将数据持久化到 MySQL，并依据阈值配置自动生成/解除告警事件；前端控制台以图表形式展示实时数据、历史趋势、统计汇总与告警记录，并支持阈值配置、设备档案管理等操作。
+系统以 ESP32 作为数据采集终端，实时采集 **土壤湿度、环境温度、环境湿度、光照强度、CO₂ 浓度** 五项指标，通过 WiFi 定时上报到 Flask 后端；后端将数据持久化到 MySQL，并依据阈值配置自动生成/解除告警事件；前端控制台以图表形式展示实时数据、历史趋势、统计汇总与告警记录，并支持阈值配置、设备档案管理，以及补光 / 风扇 / 水泵三路执行器的远程控制。
+
+目前接入两代设备：旧设备 `Agri_IoT_001`（固件 `hardware/nzxl`，仅补光灯）与新设备 `Agri_IoT_002`（固件 `hardware/bangbangargo`，补光 + 风扇 + 水泵 + CO₂）。两套设备共用同一套后端与前端，数据按 `device_id` 区分。
 
 | 指标 | 采集来源 | 单位 | 说明 |
 | --- | --- | --- | --- |
 | 土壤湿度 | 土壤湿度传感器（ADC） | % | 数值越大越湿润 |
 | 环境温度 | DHT11 | ℃ | 温湿度一体传感器 |
 | 环境湿度 | DHT11 | % | — |
-| 光敏值 | 光照传感器（ADC） | % | 数值越大越亮，用于补光判断 |
+| 光照强度 | 光敏传感器（ADC） | % | 数值越大越亮，用于补光判断 |
+| CO₂ 浓度 | JW01（UART） | ppm | 仅新设备上报；预热或离线时为 `null` |
 
 ---
 
 ## 二、系统架构（暂时）
 
 ```
-┌─────────────────┐        WiFi / HTTP        ┌─────────────────────┐
-│   ESP32 终端     │ ───────────────────────▶ │   Flask 后端服务     │
-│  (传感器 + OLED   │    POST /api/esp32/upload │  (Flask 分层)       │
-│   + LED + 蜂鸣器) │                          │  数据校验 / 阈值判断  │
-│                  │ ◀─────────────────────── │  告警事件管理        │
-│  内置 Web 页面     │      GET /api/threshold  │                     │
-│  (端口 80)        │                          └──────────┬──────────┘
-└─────────────────┘                                     │ SQLAlchemy
-                                                        ▼
-                                              ┌─────────────────────┐
-                                              │   MySQL (agri_iot)  │
-                                              │  4 张业务数据表       │
-                                              └──────────┬──────────┘
-                                                         │ REST API
-                                                        ▼
-                                              ┌─────────────────────┐
-                                              │  Web 可视化控制台     │
-                                              │  (HTML + ECharts)    │
-                                              └─────────────────────┘
+┌──────────────────────────────┐      HTTP（每 5 秒）      ┌────────────────────────────┐
+│ ESP32 终端                    │ ───────────────────────▶ │ Flask 后端服务              │
+│  Agri_IoT_001（旧，nzxl）     │   POST /api/esp32/upload │  校验 / 入库 / 阈值判断      │
+│  Agri_IoT_002（新，bangbangargo）│ ◀─────────────────────── │  告警事件 / 指令队列         │
+│  本地自动控制兜底              │  GET /api/esp32/commands │  统计与报表                  │
+└──────────────────────────────┘      HTTP（每 5 秒）      └──────────────┬─────────────┘
+                                                                         │ SQLAlchemy
+                                                                         ▼
+                                                           ┌────────────────────────────┐
+                                                           │   MySQL (agri_iot)          │
+                                                           │   sensor_data / thresholds  │
+                                                           │   devices / device_commands │
+                                                           └──────────────┬─────────────┘
+                                                                          │ REST API
+                                                                          ▼
+                                                           ┌────────────────────────────┐
+                                                           │  Web 可视化控制台            │
+                                                           │  (HTML + ECharts)           │
+                                                           └────────────────────────────┘
 ```
+
+数据上行与指令下行都复用 5 秒周期：设备上传时顺带回传执行器状态与指令回执，并从上传响应的 `current_threshold` 同步最新阈值；指令通过独立的 `GET /api/esp32/commands` 拉取。设备离线时仍可依靠板载自动控制运行，恢复后自动重连。
 
 ---
 
@@ -52,26 +57,22 @@ nongxin-smartlink/
 ├── backend/                  # 后端服务（Flask 应用工厂 + 蓝图分层）
 │   ├── app.py                #   应用入口（create_app 工厂 + 启动）
 │   ├── config.py             #   配置类（读取 .env）
-│   ├── extensions.py         #   Flask-SQLAlchemy 扩展实例
-│   ├── models/               #   数据模型：sensor_data / threshold / device / alert_event / user
-│   ├── blueprints/           #   路由蓝图：upload / threshold / device / alert / data / auth
-│   ├── utils/                #   工具函数：time_utils / validators / serializers / queries / alerts
-│   └── .env.example          #   环境变量示例（MySQL / Flask / 登录密钥配置）
-├── frontend/                 # 前端
-│   ├── login.html            #   登录 / 注册页（左侧品牌区 + 右侧表单切换）
+│   ├── models/               #   数据模型：sensor_data / threshold / device / alert_event / user / device_command
+│   ├── blueprints/           #   蓝图：upload / threshold / device / alert / data / auth / control / esp32 / report
+│   ├── utils/                #   工具：alerts / queries / serializers / validators / commands / reports / time_utils
+│   └── .env.example          #   环境变量示例
+├── frontend/                 # 前端（无构建系统）
+│   ├── login.html            #   登录 / 注册页
 │   ├── index.html            #   单页控制台结构
-│   ├── css/
-│   │   ├── style.css         #   控制台样式表
-│   │   └── auth.css          #   登录页样式表
-│   └── js/
-│       ├── main.js           #   控制台数据请求与渲染逻辑
-│       └── auth.js           #   登录 / 注册请求与登录门控
-├── hardware/                 # 硬件端
-│   └── nzxl/
-│       └── nzxl.ino          #   ESP32 固件（Arduino 工程）
+│   ├── css/                  #   style.css / auth.css
+│   └── js/                   #   main.js（控制台逻辑）/ auth.js（登录门控）
+├── hardware/
+│   ├── nzxl/nzxl.ino         #   旧设备固件（Arduino IDE 工程，保留兼容）
+│   └── bangbangargo/         #   新设备固件（PlatformIO 工程）
 ├── database/
-│   └── agri_iot.sql          #   建表语句 + 示例数据
-└── readme.md
+│   ├── agri_iot.sql          #   建表语句 + 示例数据快照
+│   └── migrations/           #   v1.0.1.sql / v1.0.2.sql（已有库升级脚本）
+└── docs/                     # 需求、设计与实施文档
 ```
 
 ---
@@ -84,9 +85,15 @@ nongxin-smartlink/
 # 创建数据库（如已通过 SQL 文件导入可跳过）
 mysql -u root -p -e "CREATE DATABASE agri_iot CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 
-# 导入表结构与示例数据
+# 导入表结构与示例数据（全新环境）
 mysql -u root -p agri_iot < database/agri_iot.sql
+
+# 已有数据库升级：按顺序执行迁移（每个脚本只执行一次）
+mysql -u root -p agri_iot < database/migrations/v1.0.1.sql
+mysql -u root -p agri_iot < database/migrations/v1.0.2.sql
 ```
+
+> `db.create_all()` 只会补齐缺失的表，**不会给已有表加列**。从旧版本升级必须先执行 `v1.0.2.sql`，否则上传会因缺少 `co2_ppm` 等新列而失败。
 
 ### 2. 启动后端
 
@@ -117,41 +124,72 @@ python -m http.server 8000   # 访问 http://127.0.0.1:8000
 
 ### 4. 烧录硬件固件
 
+#### 新设备 `Agri_IoT_002`（推荐，PlatformIO）
+
+```bash
+# 编译
+pio run -d hardware/bangbangargo
+# 烧录（按实际串口调整）
+pio run -d hardware/bangbangargo -t upload
+```
+
+依赖由 `hardware/bangbangargo/platformio.ini` 自动安装：`DHT sensor library`、`Adafruit Unified Sensor`、`ArduinoJson@^6.21.5`。烧录前需修改 `hardware/bangbangargo/src/main.cpp` 顶部：
+
+| 配置项 | 说明 |
+| --- | --- |
+| `WIFI_SSID` / `WIFI_PASSWORD` | 目标 WiFi 名称与密码 |
+| `BACKEND_HOST` / `BACKEND_PORT` | 后端服务所在电脑的局域网 IP 与端口 |
+| `DEVICE_ID` | 设备唯一 ID，默认 `Agri_IoT_002` |
+
+#### 旧设备 `Agri_IoT_001`（Arduino IDE，保留兼容）
+
 用 Arduino IDE 打开 `hardware/nzxl/nzxl.ino`，安装所需库后编译烧录：
 
 - `DHT sensor library`（DHT11）
 - `Adafruit GFX Library` / `Adafruit SSD1306`（OLED）
 - `ArduinoJson`
 
-烧录前需在代码中修改：
-
-| 配置项 | 位置 | 说明 |
-| --- | --- | --- |
-| `ssid` / `password` | `nzxl.ino` 顶部 | 目标 WiFi 名称与密码 |
-| `BACKEND_IP` / `BACKEND_PORT` | `nzxl.ino` 顶部 | 后端服务所在电脑的局域网 IP 与端口 |
-| `deviceId` | 变量定义处 | 设备唯一 ID，默认 `Agri_IoT_001` |
+烧录前修改顶部 WiFi `ssid` / `password`、`BACKEND_IP` / `BACKEND_PORT` 和 `deviceId`（默认 `Agri_IoT_001`）。
 
 ---
 
-## 五、硬件接线
+## 五、硬件接线与工作逻辑
+
+### 新设备 `Agri_IoT_002`（bangbangargo）
 
 | 模块 | 引脚 | 说明 |
 | --- | --- | --- |
-| OLED SSD1306（128×64） | I2C（SCL/SDA，地址 `0x3C`） | 本地数据展示 |
+| LED 补光灯 | GPIO `5`（PWM） | 补光执行器 |
+| 光敏传感器 AO | GPIO `34`（ADC） | 光照百分比，用于自动补光 |
+| 风扇 | GPIO `21`（PWM） | 反相驱动，PWM 越大转速越高 |
+| DHT11 温湿度 | GPIO `19` | 温湿度采集 |
+| JW01 CO₂ | UART2：RX `16` / TX `17` | CO₂ 浓度（ppm），约 2 分钟预热 |
+| 水泵（L9110S） | INA `25`（PWM）/ INB `26` | INB 固定低电平表示正转 |
+| 土壤湿度 AO | GPIO `33`（ADC） | 土壤百分比，越大越湿 |
+| 语音模块 YB-MAB01 | UART1：RX `13` / TX `14` | 本地语音指令 |
+
+工作逻辑：
+
+- 每 **5 秒**上传一次数据（`POST /api/esp32/upload`），同时上报三路执行器状态与指令回执；
+- 每次上传成功后，用响应中的 `current_threshold` 覆盖本地阈值；
+- 每 **5 秒**轮询一次指令（`GET /api/esp32/commands`），执行后在下一次上传回执；
+- 板载自动控制继续兜底：光照越暗补光越强、CO₂/温度越高风扇越快、土壤越干越可能启动水泵；
+- 水泵安全：无论自动、网页手动、语音还是串口启动，单次运行超过 `pump_max_run_seconds` 都会强制停止，并进入 `pump_cooldown_seconds` 冷却；
+- 网络请求超时 2 秒，安全判断（水泵超时/冷却）在发请求之前执行；断网时继续本地控制并每 10 秒重连；
+- DHT11 读数无效时跳过本次上传，但仍轮询指令，因此设备不会被判离线。
+
+### 旧设备 `Agri_IoT_001`（nzxl，保留兼容）
+
+| 模块 | 引脚 | 说明 |
+| --- | --- | --- |
+| OLED SSD1306（128×64） | I2C（地址 `0x3C`） | 本地数据展示 |
 | DHT11 温湿度 | GPIO `D4` | 温湿度采集 |
 | 土壤湿度传感器 AO | ADC `GPIO34` | 土壤湿度模拟量 |
 | 光照传感器 AO | ADC `GPIO35` | 光敏值模拟量 |
-| LED 补光灯 | GPIO `D5`（串 1kΩ 限流电阻） | 补光执行器 |
+| LED 补光灯 | GPIO `D5` | 补光执行器 |
 | 有源蜂鸣器 | GPIO `D18` | 报警执行器 |
-| 按键（阈值调节） | `D14` / `D15` / `D16` / `D17` | 温度 / 湿度 / 补光 / 土壤阈值 |
 
-硬件工作逻辑：
-
-- 每 **2 秒**读取一次传感器数据；
-- 每 **5 秒**向上报一次数据（`POST /api/esp32/upload`）；
-- 连接 WiFi 后立即从后端同步最新阈值（`GET /api/threshold/get`）；
-- 光敏值 ≤ 补光阈值时自动开启 LED，报警条件触发时蜂鸣器鸣响 1 秒；
-- 内置 Web 服务器（端口 `80`）可访问 ESP32 IP 查看实时数据，页面 5 秒自动刷新。
+旧固件每 2 秒采样、每 5 秒上传，仅支持补光灯远程控制（`set_light` / `set_mode`），不上报 CO₂ 与三路执行器状态。前端会根据设备记录自动切换到旧版控制面板。
 
 ---
 
@@ -159,9 +197,10 @@ python -m http.server 8000   # 访问 http://127.0.0.1:8000
 
 | 表名 | 说明 | 关键字段 |
 | --- | --- | --- |
-| `sensor_data` | 传感器历史数据 | `device_id`、`soil_humidity`、`env_temperature`、`env_humidity`、`brightness`、`timestamp`、`server_time` |
-| `thresholds` | 阈值配置（历史版本可追溯） | 土壤湿度/温度/湿度上下限、`brightness_min`、`updated_time` |
-| `devices` | 设备档案 | `device_id`、`display_name`、`location`、`note`、`enabled` |
+| `sensor_data` | 传感器历史数据 | `device_id`、`soil_humidity`、`env_temperature`、`env_humidity`、`brightness`、`co2_ppm`（可空）、`timestamp`、`server_time` |
+| `thresholds` | 阈值配置（追加式，历史可追溯） | 土壤/温度/湿度上下限、`brightness_min`、`brightness_max`、`co2_min`、`co2_max`、`pump_max_run_seconds`、`pump_cooldown_seconds`、`updated_time` |
+| `devices` | 设备档案与最新状态 | `device_id`、档案字段、`light_state`/`control_mode`（旧设备）、`led_mode`/`led_brightness`/`fan_mode`/`fan_speed`/`pump_mode`/`pump_speed`/`actuator_updated_at`、`last_heard_at` |
+| `device_commands` | 下行指令队列 | `device_id`、`command`、`params`、`status`、`created_at`/`delivered_at`/`executed_at`、`expires_at`、`result` |
 | `alert_events` | 告警事件 | `metric`、`direction`、`message`、`current_value`、`threshold_value`、`status`、`started_at`/`resolved_at` |
 | `users` | 登录账号 | `username`（唯一）、`password_hash`、`created_at`、`last_login_at` |
 
@@ -170,9 +209,22 @@ python -m http.server 8000   # 访问 http://127.0.0.1:8000
 - 土壤湿度低于下限 / 高于上限；
 - 环境温度低于下限 / 高于上限；
 - 环境湿度低于下限 / 高于上限；
-- 光敏值 ≤ 补光阈值。
+- 光照强度 ≤ `brightness_min`（补光下限）；
+- CO₂ 浓度 > `co2_max`（仅上限告警；`co2_ppm` 为 `null` 时跳过，并解除已有 CO₂ 告警）。
 
-阈值每次更新都新增一条记录（而非覆盖），保留完整变更历史供前端「阈值变更历史」面板展示。
+阈值每次更新都新增一条记录（而非覆盖），保留完整变更历史供前端「阈值变更历史」面板展示。旧库升级需执行 `database/migrations/v1.0.2.sql`；新增列的默认值由迁移回填，序列化层也会对 `null` 兜底。
+
+### 下行指令
+
+| 指令 | 参数 | 适用设备 |
+| --- | --- | --- |
+| `set_led` | `mode`: `auto`/`manual`/`off`；`manual` 时必填 `brightness`（0–100） | 新设备 |
+| `set_fan` | `mode`: `auto`/`manual`/`off`；`manual` 时必填 `speed`（0–100） | 新设备 |
+| `set_pump` | `mode`: `auto`/`manual`/`off`；`manual` 时必填 `speed`（0–100） | 新设备 |
+| `set_light` | `state`: `on`/`off` | 旧设备 |
+| `set_mode` | `mode`: `auto`/`manual` | 旧设备 |
+
+指令下发前会校验设备在线（`last_heard_at` ≤ 20 秒），离线返回 409；设备执行后通过上传中的 `command_acks` 回执 `executed` / `failed`。新设备上传的 `led_mode` 还允许本地串口触发的 `breathe` / `blink`，前端只读展示。
 
 ---
 
@@ -208,7 +260,7 @@ python -m http.server 8000   # 访问 http://127.0.0.1:8000
 
 | 层 | 技术 |
 | --- | --- |
-| 硬件 | ESP32（Arduino）、DHT11、OLED SSD1306、土壤/光照传感器 |
+| 硬件 | ESP32（Arduino core 3.x / PlatformIO）、DHT11、JW01 CO₂、光敏/土壤 ADC、L298N/L9110S 水泵驱动 |
 | 后端 | Python、Flask、Flask-SQLAlchemy、PyMySQL、Flask-CORS、Werkzeug（密码哈希）、itsdangerous（登录 token） |
 | 数据库 | MySQL 8.x |
 | 前端 | HTML5、CSS3、原生 JavaScript、Apache ECharts 5 |
