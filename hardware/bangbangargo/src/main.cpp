@@ -857,6 +857,18 @@ void handleSerial() {
     else Serial.printf("✗ 须>%d且≤100\n",soilMinPercent);
   }
 
+  // ---- 浇水安全参数（秒）----
+  else if (cu.startsWith("SET PUMPRUN ")) {
+    int v=cmd.substring(12).toInt();
+    if(v>=5&&v<=3600){pumpMaxRunSeconds=v;Serial.printf("→ 单次最长浇水:%ds\n",pumpMaxRunSeconds);}
+    else Serial.println("✗ 须在 5~3600 秒");
+  }
+  else if (cu.startsWith("SET PUMPCD ")) {
+    int v=cmd.substring(11).toInt();
+    if(v>=0&&v<=86400){pumpCooldownSeconds=v;Serial.printf("→ 浇水冷却:%ds\n",pumpCooldownSeconds);}
+    else Serial.println("✗ 须在 0~86400 秒");
+  }
+
   // ---- 综合 ----
   else if (cu=="STATUS"||cu=="INFO") printStatus();
   else if (cu=="HELP"||cu=="?")      printHelp();
@@ -1040,14 +1052,16 @@ void printHelp() {
   Serial.println("  LED ON/OFF      FAN ON/OFF     PUMP ON/OFF");
   Serial.println("  LED BREATHE     LED BLINK");
   Serial.println("  ----------------------------------------");
-  Serial.println("  【阈值】              【诊断】");
-  Serial.println("  SET DARK/BRIGHT <值>  STATUS  全状态");
-  Serial.println("  SET CO2LOW/CO2HIGH    SOIL    土壤湿度");
-  Serial.println("  SET TEMPLOW/TEMPHIGH  TEMP    温湿度");
-  Serial.println("  SET DRY/WET <值>      JW01RAW 原始数据");
-  Serial.println("  AUTO 全部自动         VOICERAW 语音数据");
-  Serial.println("  REPORT ON/OFF         VOICE LIST  查看映射");
-  Serial.println("  SET REPORT <秒>       VOICE SAY <ID> 测试播报");
+  Serial.println("  【阈值】                    【诊断】");
+  Serial.println("  SET DARK/BRIGHT <0-100>     STATUS   全状态");
+  Serial.println("  SET CO2LOW/CO2HIGH <ppm>    SOIL     土壤湿度");
+  Serial.println("  SET TEMPLOW/TEMPHIGH <°C>   TEMP     温湿度");
+  Serial.println("  SET DRY/WET <0-100>         JW01RAW  原始数据");
+  Serial.println("  SET PUMPRUN <秒>            VOICERAW 语音数据");
+  Serial.println("  SET PUMPCD <秒>");
+  Serial.println("  AUTO 全部自动               VOICE LIST  查看映射");
+  Serial.println("  REPORT ON/OFF               VOICE SAY <ID> 测试播报");
+  Serial.println("  SET REPORT <秒>");
   Serial.println("==============================================\n");
 }
 
