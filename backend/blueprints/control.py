@@ -42,7 +42,7 @@ def create_device_command():
     if not device.last_heard_at or (now - device.last_heard_at).total_seconds() > ONLINE_WINDOW_SECONDS:
         return jsonify({"status": "error", "msg": "设备离线，无法下发指令"}), 409
 
-    if command == "set_light" and device.control_mode != "manual":
+    if command == "set_light" and device.led_mode is None and device.control_mode != "manual":
         msg = "设备尚未上报控制模式" if not device.control_mode else "当前为自动模式，请先切换手动"
         return jsonify({"status": "error", "msg": msg}), 409
 

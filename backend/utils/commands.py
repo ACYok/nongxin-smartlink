@@ -8,6 +8,9 @@ COMMAND_TTL_SECONDS = 60
 COMMAND_WHITELIST = {
     "set_light": ("state", {"on", "off"}),
     "set_mode": ("mode", {"auto", "manual"}),
+    "set_led": ("mode", {"auto", "manual", "off"}),
+    "set_fan": ("mode", {"auto", "manual", "off"}),
+    "set_pump": ("mode", {"auto", "manual", "off"}),
 }
 
 
@@ -21,6 +24,13 @@ def validate_command(command, params):
     value = params.get(key)
     if value not in allowed:
         return f"{command} 的 {key} 必须是 {' / '.join(sorted(allowed))}"
+
+    ACTUATOR_SPEED_KEY = {"set_led": "brightness", "set_fan": "speed", "set_pump": "speed"}
+    speed_key = ACTUATOR_SPEED_KEY.get(command)
+    if speed_key and value == "manual":
+        speed = params.get(speed_key)
+        if not isinstance(speed, int) or isinstance(speed, bool) or not 0 <= speed <= 100:
+            return f"{command} 在手动模式下必须提供 0 到 100 的 {speed_key}"
     return None
 
 
