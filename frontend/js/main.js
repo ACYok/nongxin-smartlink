@@ -1263,10 +1263,10 @@ function exportHistoryCsv() {
         return;
     }
 
-    const headers = ["server_time", "device_id", "soil_humidity", "env_temperature", "env_humidity", "brightness", "timestamp"];
+    const headers = ["server_time", "device_id", "soil_humidity", "env_temperature", "env_humidity", "brightness", "co2_ppm", "timestamp"];
     const lines = [
         headers.join(","),
-        ...state.historyRows.map((row) => headers.map((key) => row[key]).join(",")),
+        ...state.historyRows.map((row) => headers.map((key) => row[key] ?? "").join(",")),
     ];
 
     const blob = new Blob([`﻿${lines.join("\n")}`], { type: "text/csv;charset=utf-8;" });
