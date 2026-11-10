@@ -273,7 +273,8 @@ void uploadReading() {
   doc["env_humidity"] = humidity;
   doc["brightness"] = ldrPercent();
   doc["timestamp"] = millis();
-  if (jw01WarmedUp && jw01Online) doc["co2_ppm"] = co2ppm;
+  bool co2Valid = jw01WarmedUp && jw01Online && (millis() - lastJw01Time <= JW01_TIMEOUT);
+  if (co2Valid) doc["co2_ppm"] = co2ppm;
   else doc["co2_ppm"] = nullptr;
 
   doc["led_mode"] = ledModeName();
@@ -751,10 +752,8 @@ void handlePUMPAuto() {
   else {
     // 正在浇水 → 土壤够湿就停
     if (soil >= soilMaxPercent) {
-      pumpTarget = 0;
-      pumpRunning = false;
       lastWaterTime = now;
-      setPump(0);
+      stopPump();
       Serial.printf("💧 浇水完成 (土壤:%d%% ≥ 上限:%d%%)\n", soil, soilMaxPercent);
     }
   }
@@ -805,7 +804,11 @@ void handleSerial() {
 
   // ---- 水泵 ----
   else if (cu=="PUMP AUTO")   { pumpMode=PUMP_AUTO; Serial.println("→ 水泵: 自动浇灌"); }
-  else if (cu=="PUMP MANUAL") { pumpMode=PUMP_MANUAL; if(pumpSpeed==0)pumpTarget=2048; Serial.println("→ 水泵: 手动"); }
+  else if (cu=="PUMP MANUAL") {
+    if (pumpRunning) pumpMode=PUMP_MANUAL;
+    else startPumpManual(pumpSpeed>0?pumpSpeed:2048);
+    Serial.println("→ 水泵: 手动");
+  }
   else if (cu=="PUMP OFF")    { pumpMode=PUMP_OFF; stopPump(); lastWaterTime=millis(); Serial.println("→ 水泵: 关闭"); }
   else if (cu=="PUMP ON")     { startPumpManual(); Serial.println("→ 水泵: 开启(全速)"); }
 
@@ -894,7 +897,13 @@ void handleSerial() {
   }
   else if (cu.startsWith("PUMP ")) {
     int v=cmd.substring(5).toInt();
-    if(v>=0&&v<=100){pumpMode=PUMP_MANUAL;pumpTarget=map(v,0,100,0,PWM_MAX);Serial.printf("→ 水泵:%d%%\n",v);}
+    if(v>=0&&v<=100){
+      int target=map(v,0,100,0,PWM_MAX);
+      if(v==0){pumpMode=PUMP_MANUAL;stopPump();lastWaterTime=millis();}
+      else if(!pumpRunning) startPumpManual(target);
+      else {pumpMode=PUMP_MANUAL;pumpTarget=target;}
+      Serial.printf("→ 水泵:%d%%\n",v);
+    }
   }
 
   // ---- 诊断 ----

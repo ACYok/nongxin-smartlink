@@ -194,11 +194,17 @@ function bindEvents() {
 
     document.querySelectorAll("#actuator-new [data-mode-group]").forEach((group) => {
         const name = group.dataset.modeGroup;
+        const commandName = name === "led" ? "set_led" : name === "fan" ? "set_fan" : "set_pump";
+        const slider = document.querySelector(`#actuator-new [data-speed="${name}"]`);
         group.querySelectorAll(".chip").forEach((chip) => {
             chip.addEventListener("click", () => {
-                if (name === "led") sendCommand("set_led", { mode: chip.dataset.mode });
-                else if (name === "fan") sendCommand("set_fan", { mode: chip.dataset.mode });
-                else sendCommand("set_pump", { mode: chip.dataset.mode });
+                const mode = chip.dataset.mode;
+                const params = { mode };
+                if (mode === "manual") {
+                    const speed = Number.parseInt(slider.value, 10);
+                    params[name === "led" ? "brightness" : "speed"] = Number.isFinite(speed) ? speed : 0;
+                }
+                sendCommand(commandName, params);
             });
         });
     });
