@@ -6,7 +6,7 @@ This file provides guidance to all AI assistants when working with code in this 
 
 「农芯智联」（Nongxin SmartLink）是一套农业物联网监测系统，端到端由三部分组成：
 
-- **硬件** `hardware/nzxl/nzxl.ino` — ESP32（Arduino）终端，采集土壤湿度/温湿度/光照，WiFi 上报数据
+- **硬件** `hardware/bangbangargo/`（当前设备 `Agri_IoT_002`，PlatformIO 工程：补光 / 风扇 / 水泵 + CO₂）与 `hardware/nzxl/nzxl.ino`（旧设备 `Agri_IoT_001`，Arduino IDE 工程，仅补光灯，保留兼容） — ESP32（Arduino）终端，采集土壤湿度/温湿度/光照/CO₂，WiFi 上报并轮询指令
 - **后端** `backend/` — Flask 应用（应用工厂 + 蓝图分层），持久化到 MySQL 并生成告警
 - **前端** `frontend/` — 纯 HTML/CSS/原生 JS + ECharts 5 的控制台（无构建系统）
 
@@ -30,7 +30,7 @@ cd frontend
 python -m http.server 8000   # 访问 http://127.0.0.1:8000
 ```
 
-硬件固件用 Arduino IDE 打开 `hardware/nzxl/nzxl.ino` 编译烧录（依赖 DHT sensor library、Adafruit GFX/SSD1306、ArduinoJson），烧录前在 `nzxl.ino` 顶部修改 WiFi `ssid`/`password`、`BACKEND_IP`/`BACKEND_PORT`、`deviceId`。
+硬件固件分两套：新设备 `hardware/bangbangargo/` 是 PlatformIO 工程，用 `pio run -d hardware/bangbangargo` 编译、`pio run -d hardware/bangbangargo -t upload` 烧录，依赖已写在 `platformio.ini`；烧录前在 `src/main.cpp` 顶部修改 `WIFI_SSID`/`WIFI_PASSWORD`、`BACKEND_HOST`/`BACKEND_PORT`、`DEVICE_ID`。旧设备用 Arduino IDE 打开 `hardware/nzxl/nzxl.ino` 编译烧录（依赖 DHT sensor library、Adafruit GFX/SSD1306、ArduinoJson），修改顶部的 WiFi 配置与 `deviceId`。
 
 **没有测试套件、linter 或 CI 配置**（无 package.json / pyproject.toml / pytest）。改动后靠手动启动后端 + 打开前端验证。
 
