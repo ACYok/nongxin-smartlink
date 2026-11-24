@@ -6,3 +6,4 @@ __pycache__/
 *.iml
 *.log
 .superpowers/
+.trae-html-share-packages/
