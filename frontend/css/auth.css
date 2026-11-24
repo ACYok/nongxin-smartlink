@@ -104,27 +104,13 @@ button, input { font: inherit; color: inherit; }
     letter-spacing: 0.04em;
 }
 
-.side-text { margin: 0; color: var(--text-soft); font-size: 14px; line-height: 1.9; max-width: 440px; }
-
-.side-feats { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 12px; }
-
-.side-feats li {
-    display: flex;
-    align-items: center;
-    gap: 12px;
+.side-intro {
+    margin: 22px 0 0;
+    max-width: 470px;
     color: var(--text-soft);
-    font-size: 13.5px;
+    font-size: 14px;
+    line-height: 1.95;
 }
-
-.side-feats i {
-    width: 7px; height: 7px;
-    border-radius: 50%;
-    background: var(--accent);
-    box-shadow: 0 0 9px rgba(143, 227, 136, 0.7);
-    flex: none;
-}
-
-.side-foot { margin-top: 26px; color: var(--text-faint); font-family: var(--mono); font-size: 11px; letter-spacing: 0.22em; }
 
 /* ── 右侧卡片 ─────────────────────────────── */
 

@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;900&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/auth.css?v=2">
+    <link rel="stylesheet" href="../css/auth.css?v=6">
 </head>
 <body>
     <div class="bg-scene" aria-hidden="true">
@@ -35,15 +35,8 @@
             </div>
 
             <h1 class="side-title">数据入云，<br>农事在握。</h1>
-            <p class="side-text">ESP32 采集 · Flask 中枢 · MySQL 沉淀 · ECharts 呈现。登录后进入田间指挥舱，纵览温室四项环境指标。</p>
 
-            <ul class="side-feats">
-                <li><i></i>四指标实时监测与历史趋势回溯</li>
-                <li><i></i>阈值越限自动告警与事件追踪</li>
-                <li><i></i>多设备档案与阈值版本化管理</li>
-            </ul>
-
-            <div class="side-foot">FIELD OPS CONSOLE · v1.0</div>
+            <p class="side-intro">实时监测温室环境，指标越限自动告警，历史趋势与数据报表一屏掌握。</p>
         </aside>
 
         <!-- 右侧表单区 -->
@@ -85,12 +78,10 @@
                     <p class="form-msg" id="reg-msg"></p>
                     <button type="submit" class="btn btn-primary btn-block" id="register-submit">注册并登录</button>
                 </form>
-
-                <p class="auth-note" id="auth-mode-note">账号数据存储于 MySQL 的 users 表，密码经哈希后保存。</p>
             </div>
         </main>
     </div>
 
-    <script src="js/auth.js?v=3"></script>
+    <script src="../js/auth.js?v=4"></script>
 </body>
 </html>

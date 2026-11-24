@@ -30,6 +30,18 @@ const REPORT_METRICS = [
 const GAUGE_R = 40;
 const GAUGE_C = 2 * Math.PI * GAUGE_R;
 
+/* 当前页面：由 <body data-page="..."> 指定，用于多页拆分后按页初始化 */
+/* 当前页面：由 <body data-page="..."> 指定；页面之间通过内容区局部切换 */
+let currentPage = document.body.dataset.page || "main";
+
+/* 外壳（顶栏 / 侧栏 / 弹窗）事件只绑定一次 */
+let shellBound = false;
+
+/* 元素存在性判断，避免拆页后访问到其他页面才有的节点 */
+function has(id) {
+    return Boolean(document.getElementById(id));
+}
+
 const state = {
     devices: [],
     selectedDeviceId: "",
@@ -82,18 +94,17 @@ function logout() {
 
 window.addEventListener("load", async () => {
     if (!requireSession()) return;
-    buildMetricCards();
-    buildMetricToggles();
+
     bindEvents();
-    initChart();
+    initPageModules();
     startClock();
     restoreAdminToken();
-    setupReport();
+    bindLocalNavigation();
 
     try {
         await loadDevices();
         await refreshDashboard();
-        await refreshReport();
+        if (currentPage === "report") await refreshReport();
     } catch (error) {
         console.error(error);
         showToast(error.message || "初始化失败，请检查后端服务", "error");
@@ -102,10 +113,136 @@ window.addEventListener("load", async () => {
     scheduleAutoRefresh();
 });
 
+/* 按当前页面初始化内容区组件 */
+function initPageModules() {
+    if (currentPage === "main") buildMetricCards();
+    if (currentPage === "trend") {
+        buildMetricToggles();
+        ensureEcharts(() => {
+            initChart();
+            renderChart();
+        });
+    }
+    if (currentPage === "report") setupReport();
+    if (currentPage === "config") initConfigTabs();
+}
+
+/* ══════════ 侧栏导航：只替换内容区，顶栏与侧栏保持不变 ══════════ */
+
+function bindLocalNavigation() {
+    /* 点击侧栏链接时拦截，改为局部加载 */
+    document.addEventListener("click", (event) => {
+        const link = event.target.closest(".side-nav-item[href], .side-nav-subitem[href]");
+        if (!link) return;
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+        event.preventDefault();
+        navigateTo(link.getAttribute("href"));
+    });
+
+    window.addEventListener("popstate", () => {
+        const file = window.location.pathname.split("/").pop() || "main.html";
+        navigateTo(file + window.location.search, { push: false });
+    });
+}
+
+async function navigateTo(url, { push = true } = {}) {
+    if (!url) return;
+
+    let doc;
+    try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    } catch (error) {
+        window.location.href = url;
+        return;
+    }
+
+    const nextSection = doc.querySelector(".view-section");
+    const currentSection = document.querySelector(".view-section");
+    if (!nextSection || !currentSection) {
+        window.location.href = url;
+        return;
+    }
+
+    /* 图表实例绑定在旧 DOM 上，切换前先销毁 */
+    if (state.chart) {
+        state.chart.dispose();
+        state.chart = null;
+    }
+
+    currentSection.replaceWith(document.importNode(nextSection, true));
+    currentPage = doc.body.dataset.page || "main";
+    document.body.dataset.page = currentPage;
+    if (doc.title) document.title = doc.title;
+
+    if (push) window.history.pushState({ page: currentPage }, "", url);
+    updateSideNavState(url);
+
+    bindContentEvents();
+    initPageModules();
+
+    if (!state.selectedDeviceId) return;
+    await refreshDashboard();
+    if (currentPage === "report") await refreshReport();
+}
+
+/* 同步侧栏高亮与配置区展开状态 */
+function updateSideNavState(url) {
+    const file = url.split("?")[0].split("/").pop();
+
+    document.querySelectorAll(".side-nav-item[href], .side-nav-subitem").forEach((item) => {
+        const target = (item.getAttribute("href") || "").split("?")[0];
+        item.classList.toggle("is-active", target === file);
+    });
+
+    const toggle = document.querySelector(".side-nav-toggle");
+    const sub = document.getElementById("config-sub");
+    const isConfig = file === "config.html";
+
+    if (toggle) {
+        toggle.classList.toggle("is-active", isConfig);
+        if (isConfig) {
+            toggle.classList.add("is-open");
+            toggle.setAttribute("aria-expanded", "true");
+        }
+    }
+    if (sub && isConfig) sub.hidden = false;
+}
+
+/* ECharts 按需加载：从其他页面切入历史趋势时才会用到 */
+function ensureEcharts(callback) {
+    if (window.echarts) {
+        callback();
+        return;
+    }
+    const cdns = [
+        "https://cdn.bootcdn.net/ajax/libs/echarts/5.4.3/echarts.min.js",
+        "https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js",
+        "https://unpkg.com/echarts@5.4.3/dist/echarts.min.js",
+    ];
+    let index = 0;
+
+    const load = () => {
+        if (window.echarts || index >= cdns.length) {
+            callback();
+            return;
+        }
+        const script = document.createElement("script");
+        script.src = cdns[index++];
+        script.onload = load;
+        script.onerror = load;
+        document.head.appendChild(script);
+    };
+    load();
+}
+
 /* ── 构建 DOM ─────────────────────────────── */
 
 function buildMetricCards() {
     const grid = document.getElementById("metrics-grid");
+    if (!grid) return;
     grid.innerHTML = METRICS.map((metric) => `
         <article class="metric-card reveal" id="metric-card-${metric.key}" data-metric="${metric.key}">
             <div class="metric-top">
@@ -141,6 +278,7 @@ function buildMetricCards() {
 
 function buildMetricToggles() {
     const box = document.getElementById("metric-toggles");
+    if (!box) return;
     box.innerHTML = METRICS.map((metric) => `
         <button type="button" class="mtoggle is-on" id="mtoggle-${metric.key}" data-metric="${metric.key}" style="--c:${metric.color}">
             <i style="background:${metric.color}"></i>${metric.label}
@@ -165,30 +303,83 @@ function buildMetricToggles() {
 /* ── 事件绑定 ─────────────────────────────── */
 
 function bindEvents() {
-    document.getElementById("device-select").addEventListener("change", async (event) => {
+    /* 外壳事件只绑定一次，避免内容区局部切换后重复触发 */
+    if (!shellBound) {
+        shellBound = true;
+        bindShellEvents();
+    }
+    bindContentEvents();
+}
+
+/* 顶栏、弹窗、告警横幅、侧栏等外壳元素 */
+function bindShellEvents() {
+    /* 安全绑定：元素不存在（属于其他页面）时直接跳过 */
+    const on = (id, event, handler) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener(event, handler);
+    };
+
+    on("device-select", "change", async (event) => {
         state.selectedDeviceId = event.target.value;
         await refreshDashboard();
         await refreshReport();
     });
 
-    document.getElementById("refresh-interval").addEventListener("change", (event) => {
+    on("refresh-interval", "change", (event) => {
         state.refreshIntervalMs = Number.parseInt(event.target.value, 10);
         scheduleAutoRefresh();
     });
 
-    document.getElementById("refresh-now").addEventListener("click", async () => {
+    on("refresh-now", "click", async () => {
         await refreshDashboard();
         showToast("数据已刷新");
     });
 
-    document.getElementById("export-history").addEventListener("click", exportHistoryCsv);
-    document.getElementById("save-threshold").addEventListener("click", updateThreshold);
-    document.getElementById("save-device").addEventListener("click", updateDeviceProfile);
+    on("alert-banner-view", "click", viewAlertsFromBanner);
+    on("alert-banner-close", "click", closeAlertBanner);
+
+    on("open-settings", "click", () => {
+        document.getElementById("settings-modal").hidden = false;
+    });
+    on("close-settings", "click", () => {
+        document.getElementById("settings-modal").hidden = true;
+    });
+    on("settings-modal", "click", (event) => {
+        if (event.target.id === "settings-modal") {
+            event.target.hidden = true;
+        }
+    });
+    on("save-token", "click", () => {
+        state.adminToken = document.getElementById("admin-token").value.trim();
+        localStorage.setItem(TOKEN_STORAGE_KEY, state.adminToken);
+        document.getElementById("settings-modal").hidden = true;
+        showToast(state.adminToken ? "管理员令牌已保存" : "管理员令牌已清空");
+    });
+
+    on("logout", "click", logout);
+
+    initSideNav();
+
+    window.addEventListener("resize", () => {
+        if (state.chart) state.chart.resize();
+    });
+}
+
+/* 内容区元素：每次局部切换后重新绑定 */
+function bindContentEvents() {
+    const on = (id, event, handler) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener(event, handler);
+    };
+
+    on("export-history", "click", exportHistoryCsv);
+    on("save-threshold", "click", updateThreshold);
+    on("save-device", "click", updateDeviceProfile);
 
     document.querySelectorAll("#mode-switch .chip").forEach((chip) => {
         chip.addEventListener("click", () => sendCommand("set_mode", { mode: chip.dataset.mode }));
     });
-    document.getElementById("light-switch").addEventListener("change", (event) => {
+    on("light-switch", "change", (event) => {
         sendCommand("set_light", { state: event.target.checked ? "on" : "off" });
     });
 
@@ -218,8 +409,6 @@ function bindEvents() {
             else sendCommand("set_pump", { mode: "manual", speed: value });
         });
     });
-    document.getElementById("alert-banner-view").addEventListener("click", viewAlertsFromBanner);
-    document.getElementById("alert-banner-close").addEventListener("click", closeAlertBanner);
 
     document.querySelectorAll(".range-btn").forEach((button) => {
         button.addEventListener("click", async () => {
@@ -239,28 +428,54 @@ function bindEvents() {
         });
     });
 
-    document.getElementById("open-settings").addEventListener("click", () => {
-        document.getElementById("settings-modal").hidden = false;
-    });
-    document.getElementById("close-settings").addEventListener("click", () => {
-        document.getElementById("settings-modal").hidden = true;
-    });
-    document.getElementById("settings-modal").addEventListener("click", (event) => {
-        if (event.target.id === "settings-modal") {
-            event.target.hidden = true;
-        }
-    });
-    document.getElementById("save-token").addEventListener("click", () => {
-        state.adminToken = document.getElementById("admin-token").value.trim();
-        localStorage.setItem(TOKEN_STORAGE_KEY, state.adminToken);
-        document.getElementById("settings-modal").hidden = true;
-        showToast(state.adminToken ? "管理员令牌已保存" : "管理员令牌已清空");
-    });
+}
 
-    document.getElementById("logout").addEventListener("click", logout);
+/* 配置区二级标签：阈值配置 / 设备档案 */
+function initConfigTabs() {
+    const panels = document.querySelectorAll(".config-panel");
+    if (!panels.length) return;
 
-    window.addEventListener("resize", () => {
+    const activate = (name, updateUrl) => {
+        panels.forEach((panel) => {
+            panel.hidden = panel.id !== `tab-${name}`;
+        });
+        /* 同步左侧栏子菜单的高亮 */
+        document.querySelectorAll("[data-tab-link]").forEach((link) => {
+            link.classList.toggle("is-active", link.dataset.tabLink === name);
+        });
         if (state.chart) state.chart.resize();
+        if (updateUrl) {
+            window.history.replaceState(null, "", `config.html?tab=${name}`);
+        }
+    };
+
+    document.querySelectorAll("[data-tab-link]").forEach((link) => {
+        link.addEventListener("click", (event) => {
+            event.preventDefault();
+            activate(link.dataset.tabLink, true);
+        });
+    });
+
+    const params = new URLSearchParams(window.location.search);
+    activate(params.get("tab") === "device" ? "device" : "threshold", false);
+}
+
+/* 左侧栏「配置区」：点击展开 / 收起子菜单 */
+function initSideNav() {
+    document.querySelectorAll(".side-nav-toggle").forEach((toggle) => {
+        const sub = document.getElementById(toggle.dataset.target);
+        if (!sub) return;
+
+        const sync = () => {
+            toggle.setAttribute("aria-expanded", String(!sub.hidden));
+            toggle.classList.toggle("is-open", !sub.hidden);
+        };
+        sync();
+
+        toggle.addEventListener("click", () => {
+            sub.hidden = !sub.hidden;
+            sync();
+        });
     });
 }
 
@@ -416,7 +631,9 @@ async function refreshHistoryAndSummary() {
     if (history.ok) applyHistory(history.payload.data?.rows || []);
     if (summary.ok) applySummary(summary.payload.data);
     if (status.ok) applyStatus(status.payload.data);
-    document.getElementById("current-range-label").textContent = getRangeLabel(state.historyHours);
+    if (has("current-range-label")) {
+        document.getElementById("current-range-label").textContent = getRangeLabel(state.historyHours);
+    }
 }
 
 async function refreshAlertHistory() {
@@ -485,9 +702,11 @@ function applyWriteAvailability() {
 function applyStatus(data) {
     state.device = data.device || null;
 
-    document.getElementById("last-upload-time").textContent = data.last_upload_time || "--";
-    document.getElementById("sample-count").textContent = String(data.sample_count || 0);
-    document.getElementById("current-range-label").textContent = getRangeLabel(state.historyHours);
+    if (has("last-upload-time")) {
+        document.getElementById("last-upload-time").textContent = data.last_upload_time || "--";
+        document.getElementById("sample-count").textContent = String(data.sample_count || 0);
+        document.getElementById("current-range-label").textContent = getRangeLabel(state.historyHours);
+    }
 
     if (data.online) {
         setConnectionState("online");
@@ -496,15 +715,17 @@ function applyStatus(data) {
     }
 
     const alerts = data.alerts || [];
-    renderHeroBadges(data.online, alerts);
-    renderActiveAlerts(alerts);
+    if (has("hero-badges")) renderHeroBadges(data.online, alerts);
+    if (has("alert-list")) renderActiveAlerts(alerts);
 
-    const badge = document.getElementById("active-alert-count");
-    badge.textContent = String(data.active_alert_count || 0);
-    badge.classList.toggle("has-alert", Boolean(data.active_alert_count));
+    if (has("active-alert-count")) {
+        const badge = document.getElementById("active-alert-count");
+        badge.textContent = String(data.active_alert_count || 0);
+        badge.classList.toggle("has-alert", Boolean(data.active_alert_count));
+    }
 
-    renderDeviceProfile(data.device || null);
-    renderControl(data);
+    if (has("device-meta")) renderDeviceProfile(data.device || null);
+    if (has("actuator-new") || has("mode-switch")) renderControl(data);
 }
 
 function renderHeroBadges(online, alerts) {
@@ -522,6 +743,7 @@ function renderHeroBadges(online, alerts) {
 }
 
 function renderControl(data) {
+    if (!has("actuator-new") || !has("actuator-legacy")) return;
     const device = data.device || {};
     const isNewDevice = Boolean(device && (device.led_mode || device.fan_mode || device.pump_mode));
     document.getElementById("actuator-new").hidden = !isNewDevice;
@@ -651,6 +873,7 @@ function isTerminalCommand(command) {
 /* ── 渲染：实时指标 ────────────────────────── */
 
 function applyRealtime(data, alerts) {
+    if (!has("metrics-grid")) return;
     const alertMap = new Map(alerts.map((item) => [item.metric, item]));
 
     METRICS.forEach((metric) => {
@@ -690,26 +913,29 @@ function setGauge(key, ratio) {
 function applyThreshold(threshold) {
     state.threshold = threshold;
 
-    document.getElementById("soil-min").value = threshold.soil_humidity_min;
-    document.getElementById("soil-max").value = threshold.soil_humidity_max;
-    document.getElementById("temp-min").value = threshold.env_temp_min;
-    document.getElementById("temp-max").value = threshold.env_temp_max;
-    document.getElementById("humidity-min").value = threshold.env_humidity_min;
-    document.getElementById("humidity-max").value = threshold.env_humidity_max;
-    document.getElementById("brightness-min").value = threshold.brightness_min;
-    document.getElementById("brightness-max").value = threshold.brightness_max;
-    document.getElementById("co2-min").value = threshold.co2_min;
-    document.getElementById("co2-max").value = threshold.co2_max;
-    document.getElementById("pump-run").value = threshold.pump_max_run_seconds;
-    document.getElementById("pump-cooldown").value = threshold.pump_cooldown_seconds;
+    if (has("soil-min")) {
+        document.getElementById("soil-min").value = threshold.soil_humidity_min;
+        document.getElementById("soil-max").value = threshold.soil_humidity_max;
+        document.getElementById("temp-min").value = threshold.env_temp_min;
+        document.getElementById("temp-max").value = threshold.env_temp_max;
+        document.getElementById("humidity-min").value = threshold.env_humidity_min;
+        document.getElementById("humidity-max").value = threshold.env_humidity_max;
+        document.getElementById("brightness-min").value = threshold.brightness_min;
+        document.getElementById("brightness-max").value = threshold.brightness_max;
+        document.getElementById("co2-min").value = threshold.co2_min;
+        document.getElementById("co2-max").value = threshold.co2_max;
+        document.getElementById("pump-run").value = threshold.pump_max_run_seconds;
+        document.getElementById("pump-cooldown").value = threshold.pump_cooldown_seconds;
+        document.getElementById("threshold-updated-time").textContent = `最近更新: ${threshold.updated_time || "--"}`;
+    }
 
-    document.getElementById("thr-desc-soil_humidity").textContent = `阈值: ${threshold.soil_humidity_min} ~ ${threshold.soil_humidity_max}%`;
-    document.getElementById("thr-desc-env_temperature").textContent = `阈值: ${threshold.env_temp_min} ~ ${threshold.env_temp_max}°C`;
-    document.getElementById("thr-desc-env_humidity").textContent = `阈值: ${threshold.env_humidity_min} ~ ${threshold.env_humidity_max}%`;
-    document.getElementById("thr-desc-brightness").textContent = `补光阈值: ${threshold.brightness_min}% ~ ${threshold.brightness_max}%`;
-    document.getElementById("thr-desc-co2_ppm").textContent = `阈值: ${threshold.co2_min} ~ ${threshold.co2_max} ppm`;
-
-    document.getElementById("threshold-updated-time").textContent = `最近更新: ${threshold.updated_time || "--"}`;
+    if (has("thr-desc-soil_humidity")) {
+        document.getElementById("thr-desc-soil_humidity").textContent = `阈值: ${threshold.soil_humidity_min} ~ ${threshold.soil_humidity_max}%`;
+        document.getElementById("thr-desc-env_temperature").textContent = `阈值: ${threshold.env_temp_min} ~ ${threshold.env_temp_max}°C`;
+        document.getElementById("thr-desc-env_humidity").textContent = `阈值: ${threshold.env_humidity_min} ~ ${threshold.env_humidity_max}%`;
+        document.getElementById("thr-desc-brightness").textContent = `补光阈值: ${threshold.brightness_min}% ~ ${threshold.brightness_max}%`;
+        document.getElementById("thr-desc-co2_ppm").textContent = `阈值: ${threshold.co2_min} ~ ${threshold.co2_max} ppm`;
+    }
 
     renderThresholdBars(latestValues());
     renderChart();
@@ -721,6 +947,7 @@ function latestValues() {
 }
 
 function renderThresholdBars(data) {
+    if (!has("thr-zone-soil_humidity")) return;
     const ranges = {
         soil_humidity: state.threshold ? [state.threshold.soil_humidity_min, state.threshold.soil_humidity_max] : null,
         env_temperature: state.threshold ? [state.threshold.env_temp_min, state.threshold.env_temp_max] : null,
@@ -760,6 +987,7 @@ function renderThresholdBars(data) {
 /* ── 渲染：迷你趋势线 ──────────────────────── */
 
 function renderSparklines() {
+    if (!has("spark-soil_humidity")) return;
     METRICS.forEach((metric) => {
         const svg = document.getElementById(`spark-${metric.key}`);
         const points = state.historyRows.slice(-48)
@@ -798,12 +1026,21 @@ function renderSparklines() {
 
 function initChart() {
     if (!window.echarts) {
-        document.getElementById("history-chart").innerHTML =
-            '<div class="empty-state" style="margin-top:180px">图表组件加载失败，请检查网络后刷新页面</div>';
+        const el = document.getElementById("history-chart");
+        if (el) el.innerHTML = '<div class="empty-state" style="margin-top:180px">图表组件加载失败，请检查网络后刷新页面</div>';
         return;
     }
-    state.chart = echarts.init(document.getElementById("history-chart"));
+    if (state.chart) {
+        state.chart.resize();
+        return;
+    }
+    const el = document.getElementById("history-chart");
+    // 历史趋势默认不在激活视图内，容器无尺寸时先跳过，切到该视图后再初始化
+    if (!el || !el.clientWidth) return;
+    state.chart = echarts.init(el);
 }
+
+/* ── 历史趋势图表初始化（trend.html 使用） ──── */
 
 function renderChart() {
     if (!state.chart) return;
@@ -960,6 +1197,9 @@ function applyHistory(rows) {
 /* ── 渲染：统计 / 分析 ─────────────────────── */
 
 function applySummary(summary) {
+    const analysisList = document.getElementById("analysis-list");
+    if (!analysisList) return;
+
     const metrics = summary.metrics || {};
 
     setInsight("summary-temp", metrics.env_temperature, "°C", summary.trend?.env_temperature);
@@ -968,7 +1208,6 @@ function applySummary(summary) {
     setInsight("summary-brightness", metrics.brightness, "%", summary.trend?.brightness);
     setInsight("summary-co2", metrics.co2_ppm, "ppm", summary.trend?.co2_ppm);
 
-    const analysisList = document.getElementById("analysis-list");
     if (!summary.sample_count) {
         analysisList.innerHTML = '<div class="empty-state">当前范围暂无可分析数据</div>';
         return;
@@ -992,6 +1231,7 @@ function applySummary(summary) {
 function setInsight(id, metric, suffix, trend) {
     const valueEl = document.getElementById(id);
     const detailEl = document.getElementById(`${id}-detail`);
+    if (!valueEl || !detailEl) return;
 
     if (!metric || metric.avg == null) {
         valueEl.textContent = "--";
@@ -1007,6 +1247,7 @@ function setInsight(id, metric, suffix, trend) {
 
 function renderActiveAlerts(alerts) {
     const container = document.getElementById("alert-list");
+    if (!container) return;
     if (!alerts.length) {
         container.innerHTML = '<div class="empty-state">暂无告警，作物生长状态良好</div>';
         return;
@@ -1026,6 +1267,7 @@ function renderActiveAlerts(alerts) {
 
 function applyAlertHistory(rows) {
     const container = document.getElementById("alert-history-list");
+    if (!container) return;
     if (!rows.length) {
         container.innerHTML = '<div class="empty-state">暂无告警事件</div>';
         return;
@@ -1093,6 +1335,7 @@ function hideAlertBanner() {
 function updateAlertUnread(rows) {
     const unseen = rows.filter((row) => !state.seenAlertIds.has(row.id));
     const badge = document.getElementById("alert-unread-count");
+    if (!badge) return;
     badge.textContent = String(unseen.length);
     badge.hidden = unseen.length === 0;
 }
@@ -1115,7 +1358,7 @@ async function viewAlertsFromBanner() {
     markAlertsSeen(alerts);
     state.pendingAlerts = [];
     hideAlertBanner();
-    document.getElementById("alert-center-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    navigateTo("alert.html");
 }
 
 function closeAlertBanner() {
@@ -1128,6 +1371,7 @@ function closeAlertBanner() {
 
 function applyThresholdHistory(rows) {
     const container = document.getElementById("threshold-history-list");
+    if (!container) return;
     if (!rows.length) {
         container.innerHTML = '<div class="empty-state">暂无阈值记录</div>';
         return;
@@ -1148,6 +1392,7 @@ function applyThresholdHistory(rows) {
 
 function renderDeviceProfile(device) {
     const meta = document.getElementById("device-meta");
+    if (!meta) return;
     document.getElementById("device-name").value = device?.display_name || "";
     document.getElementById("device-location").value = device?.location || "";
     document.getElementById("device-note").value = device?.note || "";
@@ -1291,6 +1536,7 @@ function exportHistoryCsv() {
 /* ── 数据报表 ─────────────────────────────── */
 
 function setupReport() {
+    if (!has("report-table")) return;
     setReportRangeDefaults();
     document.querySelectorAll("#report-granularity .chip").forEach((chip) => {
         chip.addEventListener("click", () => {
@@ -1312,6 +1558,7 @@ function toDateInput(date) {
 }
 
 function setReportRangeDefaults() {
+    if (!has("report-start")) return;
     const now = new Date();
     let start;
     if (state.reportGranularity === "month") {
@@ -1324,6 +1571,7 @@ function setReportRangeDefaults() {
 }
 
 async function refreshReport() {
+    if (!has("report-start")) return;
     if (!state.selectedDeviceId) {
         applyReport([]);
         return;
@@ -1348,6 +1596,7 @@ async function refreshReport() {
 
 function applyReport(rows) {
     const table = document.getElementById("report-table");
+    if (!table) return;
     const head = table.querySelector("thead");
     const body = table.querySelector("tbody");
 
@@ -1466,22 +1715,37 @@ function startClock() {
 function renderEmptyDashboard() {
     state.device = null;
     setConnectionState("device_offline");
-    document.getElementById("last-upload-time").textContent = "--";
-    document.getElementById("sample-count").textContent = "0";
-    document.getElementById("current-range-label").textContent = getRangeLabel(state.historyHours);
-    document.getElementById("hero-badges").innerHTML = '<span class="badge">等待设备接入</span>';
-    document.getElementById("active-alert-count").textContent = "0";
-    document.getElementById("active-alert-count").classList.remove("has-alert");
-    document.getElementById("alert-list").innerHTML = '<div class="empty-state">暂无告警</div>';
-    document.getElementById("alert-history-list").innerHTML = '<div class="empty-state">暂无告警事件</div>';
-    document.getElementById("threshold-history-list").innerHTML = '<div class="empty-state">暂无阈值记录</div>';
-    document.getElementById("analysis-list").innerHTML = '<div class="empty-state">等待统计分析</div>';
+
+    const setText = (id, text) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+    };
+    const setHtml = (id, html) => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = html;
+    };
+
+    setText("last-upload-time", "--");
+    setText("sample-count", "0");
+    setText("current-range-label", getRangeLabel(state.historyHours));
+    setHtml("hero-badges", '<span class="badge">等待设备接入</span>');
+
+    setText("active-alert-count", "0");
+    const badge = document.getElementById("active-alert-count");
+    if (badge) badge.classList.remove("has-alert");
+
+    setHtml("alert-list", '<div class="empty-state">暂无告警</div>');
+    setHtml("alert-history-list", '<div class="empty-state">暂无告警事件</div>');
+    setHtml("threshold-history-list", '<div class="empty-state">暂无阈值记录</div>');
+    setHtml("analysis-list", '<div class="empty-state">等待统计分析</div>');
+
     renderDeviceProfile(null);
     applyRealtime(null, []);
     applyHistory([]);
+
     ["summary-temp", "summary-humidity", "summary-soil", "summary-brightness", "summary-co2"].forEach((id) => {
-        document.getElementById(id).textContent = "--";
-        document.getElementById(`${id}-detail`).textContent = "等待统计数据";
+        setText(id, "--");
+        setText(`${id}-detail`, "等待统计数据");
     });
 }
 

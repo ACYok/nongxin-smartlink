@@ -14,7 +14,7 @@ const AUTH_TOKEN_KEY = "agri_iot_auth_token";
 /* ── 已登录则直达控制台 ────────────────────── */
 
 if (localStorage.getItem(SESSION_KEY) && localStorage.getItem(AUTH_TOKEN_KEY)) {
-    window.location.replace("index.html");
+    window.location.replace("main.html");
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -132,7 +132,7 @@ function validateAccount(username, password, confirm) {
 function enterConsole(data) {
     localStorage.setItem(SESSION_KEY, JSON.stringify({ username: data.username, loginAt: Date.now() }));
     localStorage.setItem(AUTH_TOKEN_KEY, data.token || "");
-    window.location.href = "index.html";
+    window.location.href = "main.html";
 }
 
 function setMsg(id, text, ok = false) {

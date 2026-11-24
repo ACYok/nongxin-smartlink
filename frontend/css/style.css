@@ -906,3 +906,162 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.7; }
     color: var(--text);
     font-size: 13px;
 }
+
+/* ═════════════════════════════════════════════
+   左侧导航 + 视图分区
+   ═════════════════════════════════════════════ */
+
+.console-layout {
+    display: flex;
+    align-items: flex-start;
+    gap: 18px;
+    width: min(1440px, calc(100% - 40px));
+    margin: 0 auto;
+    padding: 26px 0 46px;
+}
+
+.console-layout .page-shell {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    margin: 0;
+    padding: 0;
+}
+
+.sidebar {
+    position: sticky;
+    top: 84px;
+    flex: none;
+    width: 190px;
+    padding: 14px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--panel);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(10px);
+}
+
+.side-nav-title {
+    margin: 0 0 10px;
+    padding: 0 12px;
+    color: var(--text-faint);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+}
+
+.side-nav { display: grid; gap: 4px; }
+
+.side-nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 11px 12px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--text-soft);
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    transition: color .18s, background .18s, border-color .18s;
+}
+
+.side-nav-item svg { flex: none; opacity: 0.75; transition: opacity .18s; }
+.side-nav-item:hover { color: var(--text); background: rgba(255, 255, 255, 0.045); }
+.side-nav-item:hover svg { opacity: 1; }
+
+.side-nav-item.is-active {
+    color: var(--accent);
+    font-weight: 700;
+    border-color: rgba(143, 227, 136, 0.28);
+    background: var(--accent-dim);
+}
+
+.side-nav-item.is-active svg { opacity: 1; }
+
+/* 配置区：可展开的二级菜单 */
+.side-nav-group { display: grid; gap: 4px; }
+.side-nav-toggle { cursor: pointer; }
+
+.side-nav-caret {
+    margin-left: auto;
+    opacity: 0.6;
+    transition: transform .2s, opacity .2s;
+}
+.side-nav-toggle:hover .side-nav-caret { opacity: 1; }
+.side-nav-toggle.is-open .side-nav-caret { transform: rotate(180deg); }
+
+.side-nav-sub {
+    display: grid;
+    gap: 2px;
+    margin: 2px 0 4px;
+    padding-left: 10px;
+}
+.side-nav-sub[hidden] { display: none; }
+
+.side-nav-subitem {
+    display: block;
+    padding: 8px 12px;
+    border-left: 2px solid rgba(143, 227, 136, 0.16);
+    border-radius: 0 10px 10px 0;
+    color: var(--text-faint);
+    font-size: 13px;
+    text-decoration: none;
+    transition: color .18s, background .18s, border-color .18s;
+}
+.side-nav-subitem:hover { color: var(--text); background: rgba(255, 255, 255, 0.045); }
+.side-nav-subitem.is-active {
+    color: var(--accent);
+    font-weight: 700;
+    border-left-color: var(--accent);
+    background: var(--accent-dim);
+}
+
+/* 分区视图：一次只显示一个 */
+.view-section { display: none; }
+.view-section.is-active {
+    display: grid;
+    gap: 18px;
+    animation: rise .4s cubic-bezier(.2, .7, .3, 1) both;
+}
+/* 每个页面只有一个内容容器，默认显示 */
+.page-shell > .view-section:only-of-type { display: grid; gap: 18px; }
+
+.config-panel {
+    display: grid;
+    gap: 18px;
+}
+.config-panel[hidden] { display: none; }
+
+/* 窄屏：侧栏收窄为图标栏，始终保持在左侧 */
+@media (max-width: 1180px) {
+    .console-layout {
+        width: calc(100% - 32px);
+        padding: 18px 0 40px;
+    }
+    .sidebar { width: 74px; padding: 10px 6px; }
+    .side-nav-item { justify-content: center; padding: 11px 6px; gap: 0; }
+    .side-nav-item span { display: none; }
+    .side-nav-title { display: none; }
+    .side-nav-caret { display: none; }
+    .side-nav-sub { padding-left: 0; }
+    .side-nav-subitem {
+        padding: 7px 4px;
+        font-size: 10.5px;
+        text-align: center;
+        border-left: 0;
+        border-radius: 8px;
+    }
+}
+
+@media (max-width: 720px) {
+    .console-layout { width: calc(100% - 20px); gap: 12px; }
+    .sidebar { width: 62px; padding: 8px 4px; }
+    .side-nav-item { padding: 10px 4px; }
+}
+
