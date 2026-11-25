@@ -78,6 +78,13 @@ def get_device_record(device_id):
     return Device.query.filter_by(device_id=device_id).first()
 
 
+def _bucket_expression(column, seconds):
+    # 按天桶用本地日期对齐；epoch 取整会落到 UTC 零点（东八区显示 08:00）
+    if seconds >= 86400:
+        return func.timestamp(func.date(column)).label("bucket")
+    return func.from_unixtime(func.floor(func.unix_timestamp(column) / seconds) * seconds).label("bucket")
+
+
 def build_history_rows(
     device_id=None,
     hours=None,
@@ -103,9 +110,7 @@ def build_history_rows(
         history_list = base_query.order_by(SensorData.server_time.desc()).limit(limit).all()
         return [serialize_sensor_row(item) for item in reversed(history_list)], "raw"
 
-    bucket = func.from_unixtime(
-        func.floor(func.unix_timestamp(SensorData.server_time) / bucket_seconds) * bucket_seconds
-    ).label("bucket")
+    bucket = _bucket_expression(SensorData.server_time, bucket_seconds)
     aggregated = (
         base_query.with_entities(
             bucket,
