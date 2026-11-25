@@ -7,6 +7,32 @@ from models import Device, SensorData, Threshold
 from .serializers import serialize_sensor_row
 
 
+GRANULARITY_SECONDS = {"1m": 60, "10m": 600, "1h": 3600, "1d": 86400}
+AUTO_TARGET_POINTS = 600
+RAW_SAMPLE_SECONDS = 5
+_AUTO_LADDER = (60, 600, 3600, 86400)
+
+
+def resolve_granularity(mode, span_seconds):
+    if mode == "auto":
+        if span_seconds <= AUTO_TARGET_POINTS * RAW_SAMPLE_SECONDS:
+            return None
+        for seconds in _AUTO_LADDER:
+            if span_seconds / seconds <= AUTO_TARGET_POINTS:
+                return seconds
+        return _AUTO_LADDER[-1]
+    return GRANULARITY_SECONDS.get(mode)
+
+
+def granularity_label(seconds):
+    if seconds is None:
+        return "raw"
+    for label, value in GRANULARITY_SECONDS.items():
+        if value == seconds:
+            return label
+    return str(seconds)
+
+
 def build_sensor_query(device_id=None):
     query = SensorData.query
     if device_id:
