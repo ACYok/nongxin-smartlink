@@ -47,6 +47,8 @@ const state = {
     selectedDeviceId: "",
     refreshIntervalMs: 5000,
     historyHours: 24,
+    historyMode: "preset",
+    historyGranularity: "auto",
     chart: null,
     historyRows: [],
     threshold: null,
@@ -118,6 +120,7 @@ function initPageModules() {
     if (currentPage === "main") buildMetricCards();
     if (currentPage === "trend") {
         buildMetricToggles();
+        syncHistoryInputs();
         ensureEcharts(() => {
             initChart();
             renderChart();
@@ -410,10 +413,36 @@ function bindContentEvents() {
         });
     });
 
-    document.querySelectorAll(".range-btn").forEach((button) => {
+    document.querySelectorAll("#history-range .range-btn").forEach((button) => {
         button.addEventListener("click", async () => {
+            state.historyMode = "preset";
             state.historyHours = Number.parseInt(button.dataset.hours, 10);
             setRangeButtonState(state.historyHours);
+            syncHistoryInputs();
+            await refreshHistoryAndSummary();
+        });
+    });
+
+    ["history-start", "history-end"].forEach((id) => {
+        on(id, "change", async () => {
+            state.historyMode = "custom";
+            setRangeButtonState(null);
+            await refreshHistoryAndSummary();
+        });
+    });
+
+    on("history-query", "click", async () => {
+        state.historyMode = "custom";
+        setRangeButtonState(null);
+        await refreshHistoryAndSummary();
+    });
+
+    document.querySelectorAll("#history-granularity .chip").forEach((chip) => {
+        chip.addEventListener("click", async () => {
+            state.historyGranularity = chip.dataset.granularity;
+            document.querySelectorAll("#history-granularity .chip").forEach((item) => {
+                item.classList.toggle("is-active", item === chip);
+            });
             await refreshHistoryAndSummary();
         });
     });
@@ -587,13 +616,36 @@ async function refreshDashboard({ silent = false } = {}) {
     }
 
     const params = { device_id: state.selectedDeviceId };
+    const trendPage = currentPage === "trend";
+    const skipTrendHistory = trendPage && state.historyMode === "custom";
+    let historyParams = { ...params, hours: state.historyHours, limit: 600 };
+    let summaryParams = { ...params, hours: state.historyHours };
+
+    if (trendPage && !skipTrendHistory) {
+        syncHistoryInputs();
+        const win = trendWindow();
+        historyParams = {
+            ...params,
+            start_time: toApiTime(win.startValue),
+            end_time: toApiTime(win.endValue),
+            granularity: state.historyGranularity,
+            limit: 600,
+        };
+        summaryParams = {
+            ...params,
+            start_time: toApiTime(win.startValue),
+            end_time: toApiTime(win.endValue),
+        };
+    }
+
+    const skipped = { ok: false };
     const [status, realtime, threshold, thresholdHistory, history, summary, alertHistory] = await Promise.all([
         apiGet("/device/status", params),
         apiGet("/data/realtime", params),
         apiGet("/threshold/get"),
         apiGet("/threshold/history", { limit: 8 }),
-        apiGet("/data/history", { ...params, hours: state.historyHours, limit: 600 }),
-        apiGet("/data/summary", { ...params, hours: state.historyHours }),
+        skipTrendHistory ? skipped : apiGet("/data/history", historyParams),
+        skipTrendHistory ? skipped : apiGet("/data/summary", summaryParams),
         apiGet("/alerts", { ...params, limit: 10, status: state.alertStatusFilter }),
     ]);
 
@@ -622,18 +674,32 @@ async function refreshDashboard({ silent = false } = {}) {
 }
 
 async function refreshHistoryAndSummary() {
-    if (!state.selectedDeviceId) return;
+    if (!state.selectedDeviceId || !has("history-chart")) return;
+
+    const win = trendWindow();
+    if (!win.startValue || !win.endValue) {
+        showToast("请填写起止时间", "error");
+        return;
+    }
+    if (win.startValue >= win.endValue) {
+        showToast("起始时间必须早于结束时间", "error");
+        return;
+    }
+
+    const params = { device_id: state.selectedDeviceId };
+    const timeParams = {
+        ...params,
+        start_time: toApiTime(win.startValue),
+        end_time: toApiTime(win.endValue),
+    };
     const [history, summary, status] = await Promise.all([
-        apiGet("/data/history", { device_id: state.selectedDeviceId, hours: state.historyHours, limit: 600 }),
-        apiGet("/data/summary", { device_id: state.selectedDeviceId, hours: state.historyHours }),
-        apiGet("/device/status", { device_id: state.selectedDeviceId }),
+        apiGet("/data/history", { ...timeParams, granularity: state.historyGranularity, limit: 600 }),
+        apiGet("/data/summary", timeParams),
+        apiGet("/device/status", params),
     ]);
     if (history.ok) applyHistory(history.payload.data?.rows || []);
     if (summary.ok) applySummary(summary.payload.data);
     if (status.ok) applyStatus(status.payload.data);
-    if (has("current-range-label")) {
-        document.getElementById("current-range-label").textContent = getRangeLabel(state.historyHours);
-    }
 }
 
 async function refreshAlertHistory() {
@@ -1776,6 +1842,40 @@ function formatDuration(seconds) {
     if (value < 60) return `${value} 秒`;
     if (value < 3600) return `${Math.floor(value / 60)} 分 ${value % 60} 秒`;
     return `${Math.floor(value / 3600)} 小时 ${Math.floor((value % 3600) / 60)} 分`;
+}
+
+function pad2(value) {
+    return String(value).padStart(2, "0");
+}
+
+function toDateTimeInput(date) {
+    return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function toApiTime(value) {
+    return `${value.replace("T", " ")}:00`;
+}
+
+function syncHistoryInputs() {
+    if (!has("history-start") || !has("history-end")) return;
+    const end = new Date();
+    const start = new Date(end.getTime() - state.historyHours * 3600 * 1000);
+    document.getElementById("history-start").value = toDateTimeInput(start);
+    document.getElementById("history-end").value = toDateTimeInput(end);
+}
+
+function trendWindow() {
+    if (state.historyMode === "preset") {
+        const end = new Date();
+        const start = new Date(end.getTime() - state.historyHours * 3600 * 1000);
+        return { startValue: toDateTimeInput(start), endValue: toDateTimeInput(end) };
+    }
+    const startInput = document.getElementById("history-start");
+    const endInput = document.getElementById("history-end");
+    return {
+        startValue: startInput ? startInput.value : "",
+        endValue: endInput ? endInput.value : "",
+    };
 }
 
 function getRangeLabel(hours) {
