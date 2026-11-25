@@ -49,6 +49,9 @@ const state = {
     historyHours: 24,
     historyMode: "preset",
     historyGranularity: "auto",
+    historyStart: "",
+    historyEnd: "",
+    historyEffectiveGranularity: "raw",
     chart: null,
     historyRows: [],
     threshold: null,
@@ -120,7 +123,10 @@ function initPageModules() {
     if (currentPage === "main") buildMetricCards();
     if (currentPage === "trend") {
         buildMetricToggles();
-        syncHistoryInputs();
+        syncHistoryControls();
+        if (state.historyMode === "custom" && state.historyStart && state.historyEnd) {
+            refreshHistoryAndSummary();
+        }
         ensureEcharts(() => {
             initChart();
             renderChart();
@@ -682,6 +688,10 @@ async function refreshHistoryAndSummary() {
     if (!state.selectedDeviceId || !has("history-chart")) return;
 
     const win = trendWindow();
+    if (state.historyMode === "custom") {
+        state.historyStart = win.startValue;
+        state.historyEnd = win.endValue;
+    }
     if (!win.startValue || !win.endValue) {
         showToast("请填写起止时间", "error");
         return;
@@ -1278,6 +1288,7 @@ const RANGE_GRANULARITY_LABELS = {
 
 function renderRangeHint(granularity, win) {
     if (!has("range-hint") || !win) return;
+    state.historyEffectiveGranularity = granularity;
     const label = RANGE_GRANULARITY_LABELS[granularity] || granularity;
     const start = win.startValue.replace("T", " ");
     const end = win.endValue.replace("T", " ");
@@ -1886,6 +1897,27 @@ function syncHistoryInputs() {
     const start = new Date(end.getTime() - state.historyHours * 3600 * 1000);
     document.getElementById("history-start").value = toDateTimeInput(start);
     document.getElementById("history-end").value = toDateTimeInput(end);
+}
+
+function syncHistoryControls() {
+    if (!has("history-start") || !has("history-end")) return;
+
+    if (state.historyMode === "preset") {
+        syncHistoryInputs();
+        setRangeButtonState(state.historyHours);
+    } else {
+        document.getElementById("history-start").value = state.historyStart;
+        document.getElementById("history-end").value = state.historyEnd;
+        setRangeButtonState(null);
+        renderRangeHint(state.historyEffectiveGranularity || "raw", {
+            startValue: state.historyStart,
+            endValue: state.historyEnd,
+        });
+    }
+
+    document.querySelectorAll("#history-granularity .chip").forEach((chip) => {
+        chip.classList.toggle("is-active", chip.dataset.granularity === state.historyGranularity);
+    });
 }
 
 function trendWindow() {
