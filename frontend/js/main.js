@@ -668,7 +668,12 @@ async function refreshDashboard({ silent = false } = {}) {
     }
     if (threshold.ok) applyThreshold(threshold.payload.data);
     if (thresholdHistory.ok) applyThresholdHistory(thresholdHistory.payload.data || []);
-    if (history.ok) applyHistory(history.payload.data?.rows || []);
+    if (history.ok) {
+        applyHistory(history.payload.data?.rows || []);
+        if (trendPage) {
+            renderRangeHint(history.payload.filters?.granularity || "raw", trendWindow());
+        }
+    }
     if (summary.ok) applySummary(summary.payload.data);
     if (alertHistory.ok) applyAlertHistory(alertHistory.payload.data || []);
 }
@@ -697,7 +702,10 @@ async function refreshHistoryAndSummary() {
         apiGet("/data/summary", timeParams),
         apiGet("/device/status", params),
     ]);
-    if (history.ok) applyHistory(history.payload.data?.rows || []);
+    if (history.ok) {
+        applyHistory(history.payload.data?.rows || []);
+        renderRangeHint(history.payload.filters?.granularity || "raw", win);
+    }
     if (summary.ok) applySummary(summary.payload.data);
     if (status.ok) applyStatus(status.payload.data);
 }
@@ -1260,6 +1268,22 @@ function applyHistory(rows) {
     renderThresholdBars(latestValues());
 }
 
+const RANGE_GRANULARITY_LABELS = {
+    raw: "原始采样",
+    "1m": "每 1 分钟均值",
+    "10m": "每 10 分钟均值",
+    "1h": "每 1 小时均值",
+    "1d": "每 1 天均值",
+};
+
+function renderRangeHint(granularity, win) {
+    if (!has("range-hint") || !win) return;
+    const label = RANGE_GRANULARITY_LABELS[granularity] || granularity;
+    const start = win.startValue.replace("T", " ");
+    const end = win.endValue.replace("T", " ");
+    document.getElementById("range-hint").textContent = `${label} · ${start} ~ ${end}`;
+}
+
 /* ── 渲染：统计 / 分析 ─────────────────────── */
 
 function applySummary(summary) {
@@ -1580,7 +1604,7 @@ function exportHistoryCsv() {
         return;
     }
 
-    const headers = ["server_time", "device_id", "soil_humidity", "env_temperature", "env_humidity", "brightness", "co2_ppm", "timestamp"];
+    const headers = ["server_time", "device_id", "soil_humidity", "env_temperature", "env_humidity", "brightness", "co2_ppm", "sample_count", "timestamp"];
     const lines = [
         headers.join(","),
         ...state.historyRows.map((row) => headers.map((key) => row[key] ?? "").join(",")),
