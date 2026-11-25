@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;900&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="../css/style.css?v=12">
+    <link rel="stylesheet" href="../css/style.css?v=13">
 </head>
 <body data-page="trend">
     <div class="bg-scene" aria-hidden="true">
@@ -140,9 +140,22 @@
                                 <button type="button" class="range-btn is-active" data-hours="24">24h</button>
                                 <button type="button" class="range-btn" data-hours="168">7d</button>
                             </div>
+                            <input type="datetime-local" id="history-start" class="date-input" aria-label="起始时间">
+                            <span class="range-sep">~</span>
+                            <input type="datetime-local" id="history-end" class="date-input" aria-label="结束时间">
+                            <button id="history-query" class="btn btn-ghost" type="button">查询</button>
+                            <div class="chip-row" id="history-granularity">
+                                <button type="button" class="chip is-active" data-granularity="auto">自动</button>
+                                <button type="button" class="chip" data-granularity="raw">原始</button>
+                                <button type="button" class="chip" data-granularity="1m">1分钟</button>
+                                <button type="button" class="chip" data-granularity="10m">10分钟</button>
+                                <button type="button" class="chip" data-granularity="1h">1小时</button>
+                                <button type="button" class="chip" data-granularity="1d">1天</button>
+                            </div>
                             <button id="export-history" class="btn btn-ghost" type="button">导出 CSV</button>
                         </div>
                     </div>
+                    <p class="range-hint" id="range-hint"></p>
                     <div id="history-chart" class="chart"></div>
                     <div class="analysis-list" id="analysis-list">
                         <div class="empty-state">等待统计分析</div>
@@ -231,7 +244,7 @@
             }
             function loadApp() {
                 var script = document.createElement("script");
-                script.src = "../js/main.js?v=12";
+                script.src = "../js/main.js?v=13";
                 document.body.appendChild(script);
             }
             loadEcharts();
