@@ -2,7 +2,12 @@ from flask import Blueprint, jsonify, request
 
 from models import SensorData
 from utils.alerts import build_alerts
-from utils.queries import apply_time_filters, build_sensor_query, get_latest_threshold, get_sensor_summary
+from utils.queries import (
+    build_history_rows,
+    build_sensor_query,
+    get_latest_threshold,
+    get_sensor_summary,
+)
 from utils.serializers import serialize_sensor_row
 from utils.time_utils import format_dt, parse_dt
 
@@ -42,11 +47,16 @@ def get_history_data():
         hours = request.args.get("hours", type=int)
         start_time = parse_dt(request.args.get("start_time"))
         end_time = parse_dt(request.args.get("end_time"))
+        granularity = (request.args.get("granularity") or "raw").strip().lower()
 
-        query = build_sensor_query(device_id)
-        query = apply_time_filters(query, hours=hours, start_time=start_time, end_time=end_time)
-        history_list = query.order_by(SensorData.server_time.desc()).limit(limit).all()
-        rows = [serialize_sensor_row(item) for item in reversed(history_list)]
+        rows, effective_granularity = build_history_rows(
+            device_id=device_id,
+            hours=hours,
+            start_time=start_time,
+            end_time=end_time,
+            granularity=granularity,
+            limit=limit,
+        )
 
         return jsonify(
             {
@@ -55,6 +65,7 @@ def get_history_data():
                     "device_id": device_id,
                     "limit": limit,
                     "hours": hours,
+                    "granularity": effective_granularity,
                     "start_time": format_dt(start_time),
                     "end_time": format_dt(end_time),
                 },
@@ -79,9 +90,11 @@ def get_history_data():
 def get_data_summary():
     try:
         device_id = request.args.get("device_id", type=str)
-        hours = request.args.get("hours", 24, type=int)
+        hours = request.args.get("hours", type=int)
         start_time = parse_dt(request.args.get("start_time"))
         end_time = parse_dt(request.args.get("end_time"))
+        if hours is None and start_time is None and end_time is None:
+            hours = 24
 
         summary = get_sensor_summary(
             device_id=device_id,

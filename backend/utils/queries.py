@@ -5,6 +5,7 @@ from sqlalchemy import func
 from extensions import db
 from models import Device, SensorData, Threshold
 from .serializers import serialize_sensor_row
+from .time_utils import format_dt
 
 
 GRANULARITY_SECONDS = {"1m": 60, "10m": 600, "1h": 3600, "1d": 86400}
@@ -75,6 +76,70 @@ def get_or_create_device(device_id):
 
 def get_device_record(device_id):
     return Device.query.filter_by(device_id=device_id).first()
+
+
+def build_history_rows(
+    device_id=None,
+    hours=None,
+    start_time=None,
+    end_time=None,
+    granularity="raw",
+    limit=200,
+):
+    base_query = apply_time_filters(
+        build_sensor_query(device_id), hours=hours, start_time=start_time, end_time=end_time
+    )
+
+    span_seconds = 0
+    if granularity == "auto":
+        bounds = base_query.with_entities(
+            func.min(SensorData.server_time), func.max(SensorData.server_time)
+        ).first()
+        if bounds and bounds[0] and bounds[1]:
+            span_seconds = (bounds[1] - bounds[0]).total_seconds()
+
+    bucket_seconds = resolve_granularity(granularity, span_seconds)
+    if bucket_seconds is None:
+        history_list = base_query.order_by(SensorData.server_time.desc()).limit(limit).all()
+        return [serialize_sensor_row(item) for item in reversed(history_list)], "raw"
+
+    bucket = func.from_unixtime(
+        func.floor(func.unix_timestamp(SensorData.server_time) / bucket_seconds) * bucket_seconds
+    ).label("bucket")
+    aggregated = (
+        base_query.with_entities(
+            bucket,
+            func.count(SensorData.id).label("sample_count"),
+            func.avg(SensorData.soil_humidity).label("soil_humidity"),
+            func.avg(SensorData.env_temperature).label("env_temperature"),
+            func.avg(SensorData.env_humidity).label("env_humidity"),
+            func.avg(SensorData.brightness).label("brightness"),
+            func.avg(SensorData.co2_ppm).label("co2_ppm"),
+        )
+        .group_by(bucket)
+        .order_by(bucket.asc())
+        .limit(2000)
+        .all()
+    )
+
+    def average(value):
+        return round(float(value), 2) if value is not None else None
+
+    rows = [
+        {
+            "server_time": format_dt(item.bucket),
+            "timestamp": int(item.bucket.timestamp()),
+            "device_id": device_id,
+            "soil_humidity": average(item.soil_humidity),
+            "env_temperature": average(item.env_temperature),
+            "env_humidity": average(item.env_humidity),
+            "brightness": average(item.brightness),
+            "co2_ppm": average(item.co2_ppm),
+            "sample_count": int(item.sample_count or 0),
+        }
+        for item in aggregated
+    ]
+    return rows, granularity_label(bucket_seconds)
 
 
 def get_sensor_summary(device_id=None, hours=None, start_time=None, end_time=None):
