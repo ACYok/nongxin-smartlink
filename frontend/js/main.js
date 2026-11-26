@@ -64,12 +64,10 @@ const state = {
     historyStart: "",
     historyEnd: "",
     historyEffectiveGranularity: "auto",
-    chart: null,
     historyRows: [],
     historyRequestId: 0,
     historyCharts: [],
     threshold: null,
-    hiddenMetrics: new Set(),
     alertStatusFilter: "all",
     refreshTimer: null,
     toastTimer: null,
@@ -324,30 +322,6 @@ function buildMetricCards() {
             </div>
         </article>
     `).join("");
-}
-
-function buildMetricToggles() {
-    const box = document.getElementById("metric-toggles");
-    if (!box) return;
-    box.innerHTML = METRICS.map((metric) => `
-        <button type="button" class="mtoggle is-on" id="mtoggle-${metric.key}" data-metric="${metric.key}" style="--c:${metric.color}">
-            <i style="background:${metric.color}"></i>${metric.label}
-        </button>
-    `).join("");
-
-    box.querySelectorAll(".mtoggle").forEach((button) => {
-        button.addEventListener("click", () => {
-            const key = button.dataset.metric;
-            if (state.hiddenMetrics.has(key)) {
-                state.hiddenMetrics.delete(key);
-                button.classList.add("is-on");
-            } else {
-                state.hiddenMetrics.add(key);
-                button.classList.remove("is-on");
-            }
-            renderChart();
-        });
-    });
 }
 
 /* ── 事件绑定 ─────────────────────────────── */
@@ -1254,140 +1228,6 @@ function hideTrendPointer() {
     if (tip) tip.hidden = true;
 }
 
-/* ── 渲染：历史趋势主图 ────────────────────── */
-
-function initChart() {
-    if (!window.echarts) {
-        const el = document.getElementById("history-chart");
-        if (el) el.innerHTML = '<div class="empty-state" style="margin-top:180px">图表组件加载失败，请检查网络后刷新页面</div>';
-        return;
-    }
-    if (state.chart) {
-        state.chart.resize();
-        return;
-    }
-    const el = document.getElementById("history-chart");
-    // 历史趋势默认不在激活视图内，容器无尺寸时先跳过，切到该视图后再初始化
-    if (!el || !el.clientWidth) return;
-    state.chart = echarts.init(el);
-}
-
-/* ── 历史趋势图表初始化（trend.html 使用） ──── */
-
-function renderChart() {
-    if (!state.chart) return;
-
-    const rows = state.historyRows;
-    if (!rows.length) {
-        state.chart.setOption({
-            backgroundColor: "transparent",
-            title: {
-                text: "当前范围暂无历史数据",
-                left: "center",
-                top: "middle",
-                textStyle: { color: "#5c6f60", fontSize: 15, fontWeight: "normal" },
-            },
-            xAxis: { show: false },
-            yAxis: [{ show: false }, { show: false }, { show: false }],
-            series: [],
-        }, true);
-        return;
-    }
-
-    const xAxis = rows.map((item) => item.server_time);
-    const visible = METRICS.filter((metric) => !state.hiddenMetrics.has(metric.key));
-
-    const series = visible.map((metric) => {
-        const serie = {
-            name: metric.label,
-            type: "line",
-            smooth: true,
-            symbol: "none",
-            yAxisIndex: metric.axis,
-            lineStyle: { width: 2, color: metric.color },
-            itemStyle: { color: metric.color },
-            emphasis: { focus: "series" },
-            areaStyle: {
-                color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-                    { offset: 0, color: hexA(metric.color, 0.22) },
-                    { offset: 1, color: hexA(metric.color, 0.01) },
-                ]),
-            },
-            data: rows.map((item) => item[metric.key]),
-        };
-
-        if (state.threshold) {
-            const lines = thresholdLines(metric);
-            if (lines.length) {
-                serie.markLine = {
-                    symbol: "none",
-                    silent: true,
-                    animation: false,
-                    data: lines,
-                };
-            }
-        }
-        return serie;
-    });
-
-    state.chart.setOption({
-        backgroundColor: "transparent",
-        animationDuration: 400,
-        tooltip: {
-            trigger: "axis",
-            backgroundColor: "rgba(16, 24, 19, 0.94)",
-            borderColor: "rgba(143, 227, 136, 0.2)",
-            textStyle: { color: "#e8f1e6", fontSize: 12 },
-            axisPointer: { lineStyle: { color: "rgba(143, 227, 136, 0.35)" } },
-        },
-        legend: {
-            show: false,
-        },
-        grid: { left: "3%", right: "7%", top: 44, bottom: 76, containLabel: true },
-        dataZoom: [
-            { type: "inside", start: 0, end: 100 },
-            { type: "slider", bottom: 18, height: 20, borderColor: "rgba(143,227,136,0.15)", backgroundColor: "rgba(255,255,255,0.03)", fillerColor: "rgba(143,227,136,0.12)", textStyle: { color: "#5c6f60" } },
-        ],
-        xAxis: {
-            type: "category",
-            data: xAxis,
-            boundaryGap: false,
-            axisLabel: { color: "#5c6f60", fontSize: 11, rotate: 30, fontFamily: "JetBrains Mono, monospace" },
-            axisLine: { lineStyle: { color: "rgba(143, 227, 136, 0.14)" } },
-            axisTick: { show: false },
-        },
-        yAxis: [
-            {
-                type: "value",
-                name: "%",
-                nameTextStyle: { color: "#5c6f60" },
-                min: 0,
-                max: 100,
-                axisLabel: { color: "#5c6f60", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
-                splitLine: { lineStyle: { color: "rgba(143, 227, 136, 0.07)" } },
-            },
-            {
-                type: "value",
-                name: "°C",
-                nameTextStyle: { color: "#5c6f60" },
-                scale: true,
-                axisLabel: { color: "#5c6f60", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
-                splitLine: { show: false },
-            },
-            {
-                type: "value",
-                name: "ppm",
-                nameTextStyle: { color: "#5c6f60" },
-                scale: true,
-                position: "right",
-                axisLabel: { color: "#5c6f60", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
-                splitLine: { show: false },
-            },
-        ],
-        series,
-    }, true);
-}
-
 function thresholdLines(metric) {
     const t = state.threshold;
     const mk = (value, name) => ({
@@ -1429,72 +1269,6 @@ function applyHistory(rows) {
     }
     renderSparklines();
     renderThresholdBars(latestValues());
-}
-
-const RANGE_GRANULARITY_LABELS = {
-    raw: "原始采样",
-    "1m": "每 1 分钟均值",
-    "10m": "每 10 分钟均值",
-    "1h": "每 1 小时均值",
-    "1d": "每 1 天均值",
-};
-
-function renderRangeHint(granularity, win) {
-    if (!has("range-hint") || !win) return;
-    state.historyEffectiveGranularity = granularity;
-    const label = RANGE_GRANULARITY_LABELS[granularity] || granularity;
-    const start = win.startValue.replace("T", " ");
-    const end = win.endValue.replace("T", " ");
-    document.getElementById("range-hint").textContent = `${label} · ${start} ~ ${end}`;
-}
-
-/* ── 渲染：统计 / 分析 ─────────────────────── */
-
-function applySummary(summary) {
-    const analysisList = document.getElementById("analysis-list");
-    if (!analysisList) return;
-
-    const metrics = summary.metrics || {};
-
-    setInsight("summary-temp", metrics.env_temperature, "°C", summary.trend?.env_temperature);
-    setInsight("summary-humidity", metrics.env_humidity, "%", summary.trend?.env_humidity);
-    setInsight("summary-soil", metrics.soil_humidity, "%", summary.trend?.soil_humidity);
-    setInsight("summary-brightness", metrics.brightness, "%", summary.trend?.brightness);
-    setInsight("summary-co2", metrics.co2_ppm, "ppm", summary.trend?.co2_ppm);
-
-    if (!summary.sample_count) {
-        analysisList.innerHTML = '<div class="empty-state">当前范围暂无可分析数据</div>';
-        return;
-    }
-
-    analysisList.innerHTML = METRICS.map((metric) => {
-        const item = metrics[metric.key];
-        const trend = summary.trend?.[metric.key];
-        return `
-            <article class="analysis-item">
-                <strong style="color:${metric.color}">${metric.label}</strong>
-                <span>平均值: ${item?.avg ?? "--"}${metric.unit}</span>
-                <span>最小 / 最大: ${item?.min ?? "--"}${metric.unit} / ${item?.max ?? "--"}${metric.unit}</span>
-                <span>最新值: ${item?.latest ?? "--"}${metric.unit}</span>
-                <span>趋势: ${formatTrendLabel(trend)}</span>
-            </article>
-        `;
-    }).join("");
-}
-
-function setInsight(id, metric, suffix, trend) {
-    const valueEl = document.getElementById(id);
-    const detailEl = document.getElementById(`${id}-detail`);
-    if (!valueEl || !detailEl) return;
-
-    if (!metric || metric.avg == null) {
-        valueEl.textContent = "--";
-        detailEl.textContent = "等待统计数据";
-        return;
-    }
-
-    valueEl.textContent = `${metric.avg}${suffix}`;
-    detailEl.textContent = `范围 ${metric.min}${suffix} ~ ${metric.max}${suffix} · 趋势 ${formatTrendLabel(trend)}`;
 }
 
 /* ── 渲染：告警 ───────────────────────────── */
@@ -1991,29 +1765,10 @@ function renderEmptyDashboard() {
     setHtml("alert-list", '<div class="empty-state">暂无告警</div>');
     setHtml("alert-history-list", '<div class="empty-state">暂无告警事件</div>');
     setHtml("threshold-history-list", '<div class="empty-state">暂无阈值记录</div>');
-    setHtml("analysis-list", '<div class="empty-state">等待统计分析</div>');
 
     renderDeviceProfile(null);
     applyRealtime(null, []);
     applyHistory([]);
-
-    ["summary-temp", "summary-humidity", "summary-soil", "summary-brightness", "summary-co2"].forEach((id) => {
-        setText(id, "--");
-        setText(`${id}-detail`, "等待统计数据");
-    });
-}
-
-function setRangeButtonState(hours) {
-    document.querySelectorAll(".range-btn").forEach((button) => {
-        button.classList.toggle("is-active", Number.parseInt(button.dataset.hours, 10) === hours);
-    });
-}
-
-function formatTrendLabel(trend) {
-    if (!trend) return "无数据";
-    if (trend.label === "rising") return `上升 (${trend.delta})`;
-    if (trend.label === "falling") return `下降 (${trend.delta})`;
-    return `稳定 (${trend.delta})`;
 }
 
 function isPercentValue(value) {
@@ -2344,14 +2099,6 @@ function getRangeLabel(hours) {
     if (hours === 24) return "近 24 小时";
     if (hours === 168) return "近 7 天";
     return `近 ${hours} 小时`;
-}
-
-function hexA(hex, alpha) {
-    const value = hex.replace("#", "");
-    const r = Number.parseInt(value.slice(0, 2), 16);
-    const g = Number.parseInt(value.slice(2, 4), 16);
-    const b = Number.parseInt(value.slice(4, 6), 16);
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 function showToast(message, type = "success") {

@@ -900,7 +900,6 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.7; }
     .hero-badges { position: static; flex-direction: row; padding: 0 22px 18px; }
     .clock span { display: none; }
     .brand-text span { display: none; }
-    .chart { height: 330px; }
     .topbar { padding: 10px 14px; }
     .panel { padding: 18px; }
 }
