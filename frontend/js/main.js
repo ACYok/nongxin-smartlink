@@ -346,6 +346,9 @@ function bindShellEvents() {
     on("device-select", "change", async (event) => {
         state.selectedDeviceId = event.target.value;
         await refreshDashboard();
+        if (currentPage === "trend" && !state.historyAtLatest) {
+            await refreshTrendHistory();
+        }
         await refreshReport();
     });
 
@@ -1187,11 +1190,15 @@ function handleTrendPointer(event) {
     if (!Number.isFinite(rawIndex)) return;
 
     const index = Math.max(0, Math.min(state.historyRows.length - 1, Math.round(rawIndex)));
-    const px = entry.instance.convertToPixel({ xAxisIndex: 0 }, index);
-    if (!Number.isFinite(px) || !rect.width) return;
 
-    const percent = Math.max(0, Math.min(100, (px / rect.width) * 100));
-    document.querySelectorAll("#trend-grid .trend-crosshair").forEach((line) => {
+    state.historyCharts.forEach(({ instance }) => {
+        const dom = instance.getDom();
+        const width = dom.clientWidth;
+        const px = instance.convertToPixel({ xAxisIndex: 0 }, index);
+        if (!width || !Number.isFinite(px)) return;
+        const percent = Math.max(0, Math.min(100, (px / width) * 100));
+        const line = dom.parentElement.querySelector(".trend-crosshair");
+        if (!line) return;
         line.hidden = false;
         line.style.left = `${percent}%`;
     });
