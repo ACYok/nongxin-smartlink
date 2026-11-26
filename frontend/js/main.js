@@ -141,8 +141,8 @@ function initPageModules() {
             refreshTrendHistory();
         }
         ensureEcharts(() => {
-            initChart();
-            renderChart();
+            initTrendCharts();
+            renderTrendCharts();
         });
     }
     if (currentPage === "report") setupReport();
@@ -160,7 +160,8 @@ function buildTrendGrid() {
                 <span class="trend-cell-name">${metric.label}</span>
                 <strong class="trend-cell-latest" id="trend-latest-${metric.key}">--</strong>
             </header>
-            <div class="trend-chart" id="trend-chart-${metric.key}">
+            <div class="trend-plot">
+                <div class="trend-chart" id="trend-chart-${metric.key}"></div>
                 <span class="trend-crosshair" hidden></span>
                 <span class="trend-empty" id="trend-empty-${metric.key}" hidden>当前范围暂无数据</span>
             </div>
@@ -216,10 +217,7 @@ async function navigateTo(url, { push = true } = {}) {
     }
 
     /* 图表实例绑定在旧 DOM 上，切换前先销毁 */
-    if (state.chart) {
-        state.chart.dispose();
-        state.chart = null;
-    }
+    disposeTrendCharts();
 
     currentSection.replaceWith(document.importNode(nextSection, true));
     currentPage = doc.body.dataset.page || "main";
@@ -418,7 +416,7 @@ function bindShellEvents() {
     initSideNav();
 
     window.addEventListener("resize", () => {
-        if (state.chart) state.chart.resize();
+        resizeTrendCharts();
     });
 }
 
@@ -510,7 +508,6 @@ function initConfigTabs() {
         document.querySelectorAll("[data-tab-link]").forEach((link) => {
             link.classList.toggle("is-active", link.dataset.tabLink === name);
         });
-        if (state.chart) state.chart.resize();
         if (updateUrl) {
             window.history.replaceState(null, "", `config.html?tab=${name}`);
         }
@@ -1015,7 +1012,7 @@ function applyThreshold(threshold) {
     }
 
     renderThresholdBars(latestValues());
-    renderChart();
+    renderTrendCharts();
 }
 
 function latestValues() {
@@ -1097,6 +1094,92 @@ function renderSparklines() {
             <polyline points="${line}" stroke="${metric.color}"></polyline>
         `;
     });
+}
+
+/* ── 渲染：历史趋势五图网格 ────────────────── */
+
+function initTrendCharts() {
+    if (!window.echarts || state.historyCharts.length) return;
+    METRICS.forEach((metric) => {
+        const el = document.getElementById(`trend-chart-${metric.key}`);
+        if (!el) return;
+        state.historyCharts.push({
+            key: metric.key,
+            metric,
+            instance: echarts.init(el),
+        });
+    });
+}
+
+function trendChartOption(metric, rows) {
+    const option = {
+        backgroundColor: "transparent",
+        animationDuration: 250,
+        grid: { left: 8, right: 10, top: 10, bottom: 20, containLabel: true },
+        tooltip: { show: false },
+        xAxis: {
+            type: "category",
+            data: rows.map((row) => row.server_time),
+            boundaryGap: false,
+            axisLabel: {
+                color: "#5c6f60",
+                fontSize: 10,
+                hideOverlap: true,
+                formatter: (value) => value.slice(5, 16),
+            },
+            axisLine: { lineStyle: { color: "rgba(143, 227, 136, 0.14)" } },
+            axisTick: { show: false },
+        },
+        yAxis: {
+            type: "value",
+            scale: true,
+            splitNumber: 2,
+            axisLabel: { color: "#5c6f60", fontSize: 10 },
+            splitLine: { lineStyle: { color: "rgba(143, 227, 136, 0.07)" } },
+        },
+        series: [{
+            name: metric.label,
+            type: "line",
+            data: rows.map((row) => (row[metric.key] == null ? null : Number(row[metric.key]))),
+            smooth: false,
+            symbol: "none",
+            connectNulls: false,
+            lineStyle: { width: 1.6, color: metric.color },
+            itemStyle: { color: metric.color },
+        }],
+    };
+
+    if (state.threshold) {
+        const lines = thresholdLines(metric);
+        if (lines.length) {
+            option.series[0].markLine = {
+                symbol: "none",
+                silent: true,
+                animation: false,
+                data: lines,
+            };
+        }
+    }
+    return option;
+}
+
+function renderTrendCharts() {
+    if (!state.historyCharts.length) return;
+    const rows = state.historyRows;
+    state.historyCharts.forEach(({ key, metric, instance }) => {
+        instance.setOption(trendChartOption(metric, rows), true);
+        const empty = document.getElementById(`trend-empty-${key}`);
+        if (empty) empty.hidden = rows.some((row) => row[key] != null);
+    });
+}
+
+function disposeTrendCharts() {
+    state.historyCharts.forEach(({ instance }) => instance.dispose());
+    state.historyCharts = [];
+}
+
+function resizeTrendCharts() {
+    state.historyCharts.forEach(({ instance }) => instance.resize());
 }
 
 /* ── 渲染：历史趋势主图 ────────────────────── */
@@ -1268,6 +1351,7 @@ function applyHistory(rows) {
     state.historyRows = rows;
     if (currentPage === "trend") {
         updateTrendCells(rows);
+        renderTrendCharts();
         return;
     }
     renderSparklines();

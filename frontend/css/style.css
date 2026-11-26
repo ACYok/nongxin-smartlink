@@ -577,7 +577,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .trend-cell-name { font-size: 13px; font-weight: 700; }
 .trend-cell-latest { font-family: var(--mono); font-size: 13px; color: var(--text); }
 
-.trend-chart { position: relative; height: 150px; }
+.trend-plot { position: relative; }
+
+.trend-chart { height: 150px; }
 
 .trend-crosshair {
     position: absolute;
