@@ -30,6 +30,16 @@ const REPORT_METRICS = [
 const GAUGE_R = 40;
 const GAUGE_C = 2 * Math.PI * GAUGE_R;
 
+const TREND_PRESETS = { "24h": 24, "3d": 72, "7d": 168, "30d": 720 };
+const GRANULARITY_SHORT_LABELS = {
+    auto: "自动",
+    raw: "原始采样",
+    "1m": "每1分钟",
+    "10m": "每10分钟",
+    "1h": "每1小时",
+    "1d": "每1天",
+};
+
 /* 当前页面：由 <body data-page="..."> 指定，用于多页拆分后按页初始化 */
 /* 当前页面：由 <body data-page="..."> 指定；页面之间通过内容区局部切换 */
 let currentPage = document.body.dataset.page || "main";
@@ -47,13 +57,16 @@ const state = {
     selectedDeviceId: "",
     refreshIntervalMs: 5000,
     historyHours: 24,
-    historyMode: "preset",
+    historyPreset: "3d",
+    historyLastPreset: "3d",
+    historyAtLatest: true,
     historyGranularity: "auto",
     historyStart: "",
     historyEnd: "",
-    historyEffectiveGranularity: "raw",
+    historyEffectiveGranularity: "auto",
     chart: null,
     historyRows: [],
+    historyCharts: [],
     threshold: null,
     hiddenMetrics: new Set(),
     alertStatusFilter: "all",
@@ -123,9 +136,9 @@ function initPageModules() {
     if (currentPage === "main") buildMetricCards();
     if (currentPage === "trend") {
         buildTrendGrid();
-        syncHistoryControls();
-        if (state.historyMode === "custom" && state.historyStart && state.historyEnd) {
-            refreshHistoryAndSummary();
+        syncTrendControls();
+        if (!state.historyAtLatest && state.historyStart && state.historyEnd) {
+            refreshTrendHistory();
         }
         ensureEcharts(() => {
             initChart();
@@ -394,6 +407,14 @@ function bindShellEvents() {
 
     on("logout", "click", logout);
 
+    document.addEventListener("click", (event) => {
+        if (!event.target.closest(".custom-range")) toggleCustomRange(false);
+        if (!event.target.closest(".granularity-wrap")) toggleGranularityMenu(false);
+    });
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") closeTrendPopovers();
+    });
+
     initSideNav();
 
     window.addEventListener("resize", () => {
@@ -444,6 +465,24 @@ function bindContentEvents() {
             else if (name === "fan") sendCommand("set_fan", { mode: "manual", speed: value });
             else sendCommand("set_pump", { mode: "manual", speed: value });
         });
+    });
+
+    document.querySelectorAll("#history-range .range-btn").forEach((button) => {
+        button.addEventListener("click", () => setTrendPreset(button.dataset.preset));
+    });
+    on("custom-range-toggle", "click", () => toggleCustomRange());
+    on("history-query", "click", applyCustomTrendRange);
+    ["history-start", "history-end"].forEach((id) => {
+        on(id, "keydown", (event) => {
+            if (event.key === "Enter") applyCustomTrendRange();
+        });
+    });
+    on("history-prev", "click", () => shiftTrendWindow(-1));
+    on("history-next", "click", () => shiftTrendWindow(1));
+    on("history-latest", "click", backToLatestTrend);
+    on("granularity-toggle", "click", () => toggleGranularityMenu());
+    document.querySelectorAll("#granularity-menu .granularity-item").forEach((item) => {
+        item.addEventListener("click", () => selectTrendGranularity(item.dataset.granularity));
     });
 
     document.querySelectorAll("#alert-filter .chip").forEach((chip) => {
@@ -616,35 +655,34 @@ async function refreshDashboard({ silent = false } = {}) {
 
     const params = { device_id: state.selectedDeviceId };
     const trendPage = currentPage === "trend";
-    const skipTrendHistory = trendPage && state.historyMode === "custom";
-    let historyParams = { ...params, hours: state.historyHours, limit: 600 };
-    let summaryParams = { ...params, hours: state.historyHours };
+    let historyParams = null;
 
-    if (trendPage && !skipTrendHistory) {
-        syncHistoryInputs();
-        const win = trendWindow();
-        historyParams = {
-            ...params,
-            start_time: toApiTime(win.startValue),
-            end_time: toApiTime(win.endValue),
-            granularity: state.historyGranularity,
-            limit: 600,
-        };
-        summaryParams = {
-            ...params,
-            start_time: toApiTime(win.startValue),
-            end_time: toApiTime(win.endValue),
-        };
+    if (trendPage) {
+        /* 只有「预设 + 在最新」才跟随时间滑动；翻页/自定义窗口由手动查询驱动 */
+        if (state.historyPreset && state.historyAtLatest) {
+            const win = currentTrendWindow();
+            state.historyStart = win.startValue;
+            state.historyEnd = win.endValue;
+            renderTrendRangeLabel(win);
+            historyParams = {
+                ...params,
+                start_time: toApiTime(win.startValue),
+                end_time: toApiTime(win.endValue),
+                granularity: state.historyGranularity,
+                limit: 600,
+            };
+        }
+    } else {
+        historyParams = { ...params, hours: state.historyHours, limit: 600 };
     }
 
     const skipped = { ok: false };
-    const [status, realtime, threshold, thresholdHistory, history, summary, alertHistory] = await Promise.all([
+    const [status, realtime, threshold, thresholdHistory, history, alertHistory] = await Promise.all([
         apiGet("/device/status", params),
         apiGet("/data/realtime", params),
         apiGet("/threshold/get"),
         apiGet("/threshold/history", { limit: 8 }),
-        skipTrendHistory ? skipped : apiGet("/data/history", historyParams),
-        skipTrendHistory ? skipped : apiGet("/data/summary", summaryParams),
+        historyParams ? apiGet("/data/history", historyParams) : skipped,
         apiGet("/alerts", { ...params, limit: 10, status: state.alertStatusFilter }),
     ]);
 
@@ -668,49 +706,11 @@ async function refreshDashboard({ silent = false } = {}) {
     if (threshold.ok) applyThreshold(threshold.payload.data);
     if (thresholdHistory.ok) applyThresholdHistory(thresholdHistory.payload.data || []);
     if (history.ok) {
+        state.historyEffectiveGranularity = history.payload.filters?.granularity || state.historyEffectiveGranularity;
+        updateGranularityLabel();
         applyHistory(history.payload.data?.rows || []);
-        if (trendPage) {
-            renderRangeHint(history.payload.filters?.granularity || "raw", trendWindow());
-        }
     }
-    if (summary.ok) applySummary(summary.payload.data);
     if (alertHistory.ok) applyAlertHistory(alertHistory.payload.data || []);
-}
-
-async function refreshHistoryAndSummary() {
-    if (!state.selectedDeviceId || !has("history-chart")) return;
-
-    const win = trendWindow();
-    if (state.historyMode === "custom") {
-        state.historyStart = win.startValue;
-        state.historyEnd = win.endValue;
-    }
-    if (!win.startValue || !win.endValue) {
-        showToast("请填写起止时间", "error");
-        return;
-    }
-    if (win.startValue >= win.endValue) {
-        showToast("起始时间必须早于结束时间", "error");
-        return;
-    }
-
-    const params = { device_id: state.selectedDeviceId };
-    const timeParams = {
-        ...params,
-        start_time: toApiTime(win.startValue),
-        end_time: toApiTime(win.endValue),
-    };
-    const [history, summary, status] = await Promise.all([
-        apiGet("/data/history", { ...timeParams, granularity: state.historyGranularity, limit: 600 }),
-        apiGet("/data/summary", timeParams),
-        apiGet("/device/status", params),
-    ]);
-    if (history.ok) {
-        applyHistory(history.payload.data?.rows || []);
-        renderRangeHint(history.payload.filters?.granularity || "raw", win);
-    }
-    if (summary.ok) applySummary(summary.payload.data);
-    if (status.ok) applyStatus(status.payload.data);
 }
 
 async function refreshAlertHistory() {
@@ -1266,7 +1266,10 @@ function thresholdLines(metric) {
 
 function applyHistory(rows) {
     state.historyRows = rows;
-    renderChart();
+    if (currentPage === "trend") {
+        updateTrendCells(rows);
+        return;
+    }
     renderSparklines();
     renderThresholdBars(latestValues());
 }
@@ -1884,47 +1887,219 @@ function toApiTime(value) {
     return `${value.replace("T", " ")}:00`;
 }
 
-function syncHistoryInputs() {
-    if (!has("history-start") || !has("history-end")) return;
-    const end = new Date();
-    const start = new Date(end.getTime() - state.historyHours * 3600 * 1000);
-    document.getElementById("history-start").value = toDateTimeInput(start);
-    document.getElementById("history-end").value = toDateTimeInput(end);
+function currentTrendWindow() {
+    if (state.historyPreset && state.historyAtLatest) {
+        const hours = TREND_PRESETS[state.historyPreset];
+        const end = new Date();
+        const start = new Date(end.getTime() - hours * 3600 * 1000);
+        return { startValue: toDateTimeInput(start), endValue: toDateTimeInput(end) };
+    }
+    return { startValue: state.historyStart, endValue: state.historyEnd };
 }
 
-function syncHistoryControls() {
-    if (!has("history-start") || !has("history-end")) return;
+function formatRangeTime(value) {
+    return value ? `${value.slice(5, 10)} ${value.slice(11, 16)}` : "--";
+}
 
-    if (state.historyMode === "preset") {
-        syncHistoryInputs();
-        setRangeButtonState(state.historyHours);
-    } else {
-        document.getElementById("history-start").value = state.historyStart;
-        document.getElementById("history-end").value = state.historyEnd;
-        setRangeButtonState(null);
-        renderRangeHint(state.historyEffectiveGranularity || "raw", {
-            startValue: state.historyStart,
-            endValue: state.historyEnd,
-        });
+function renderTrendRangeLabel(win) {
+    const el = document.getElementById("history-range-label");
+    if (!el) return;
+    if (!win || !win.startValue || !win.endValue) {
+        el.textContent = "--";
+        return;
+    }
+    el.textContent = `${formatRangeTime(win.startValue)} → ${formatRangeTime(win.endValue)}`;
+}
+
+function updateGranularityLabel() {
+    const el = document.getElementById("granularity-current");
+    if (!el) return;
+    el.textContent = GRANULARITY_SHORT_LABELS[state.historyEffectiveGranularity] || state.historyEffectiveGranularity;
+}
+
+function syncTrendControls() {
+    const win = currentTrendWindow();
+    state.historyStart = win.startValue;
+    state.historyEnd = win.endValue;
+    renderTrendRangeLabel(win);
+
+    document.querySelectorAll("#history-range .range-btn").forEach((button) => {
+        button.classList.toggle(
+            "is-active",
+            state.historyAtLatest && button.dataset.preset === state.historyPreset
+        );
+    });
+
+    const latest = document.getElementById("history-latest");
+    if (latest) latest.hidden = state.historyAtLatest;
+    const next = document.getElementById("history-next");
+    if (next) next.disabled = state.historyAtLatest;
+
+    document.querySelectorAll("#granularity-menu .granularity-item").forEach((item) => {
+        item.classList.toggle("is-active", item.dataset.granularity === state.historyGranularity);
+    });
+    updateGranularityLabel();
+
+    const startInput = document.getElementById("history-start");
+    const endInput = document.getElementById("history-end");
+    if (startInput) startInput.value = win.startValue;
+    if (endInput) endInput.value = win.endValue;
+}
+
+function closeTrendPopovers() {
+    const pop = document.getElementById("range-popover");
+    if (pop) pop.hidden = true;
+    const toggle = document.getElementById("custom-range-toggle");
+    if (toggle) toggle.setAttribute("aria-expanded", "false");
+    const menu = document.getElementById("granularity-menu");
+    if (menu) menu.hidden = true;
+    const granularityToggle = document.getElementById("granularity-toggle");
+    if (granularityToggle) granularityToggle.setAttribute("aria-expanded", "false");
+}
+
+function toggleCustomRange(force) {
+    const pop = document.getElementById("range-popover");
+    const toggle = document.getElementById("custom-range-toggle");
+    if (!pop || !toggle) return;
+
+    const open = force ?? pop.hidden;
+    if (open) {
+        const win = currentTrendWindow();
+        const startInput = document.getElementById("history-start");
+        const endInput = document.getElementById("history-end");
+        if (startInput) startInput.value = win.startValue;
+        if (endInput) endInput.value = win.endValue;
+        toggleGranularityMenu(false);
+    }
+    pop.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+}
+
+function toggleGranularityMenu(force) {
+    const menu = document.getElementById("granularity-menu");
+    const toggle = document.getElementById("granularity-toggle");
+    if (!menu || !toggle) return;
+
+    const open = force ?? menu.hidden;
+    if (open) toggleCustomRange(false);
+    menu.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+}
+
+async function setTrendPreset(preset) {
+    if (!TREND_PRESETS[preset]) return;
+    state.historyPreset = preset;
+    state.historyLastPreset = preset;
+    state.historyAtLatest = true;
+    syncTrendControls();
+    await refreshTrendHistory();
+}
+
+async function applyCustomTrendRange() {
+    const startInput = document.getElementById("history-start");
+    const endInput = document.getElementById("history-end");
+    if (!startInput || !endInput) return;
+
+    const start = startInput.value;
+    const end = endInput.value;
+    if (!start || !end) {
+        showToast("请填写起止时间", "error");
+        return;
+    }
+    if (start >= end) {
+        showToast("起始时间必须早于结束时间", "error");
+        return;
     }
 
-    document.querySelectorAll("#history-granularity .chip").forEach((chip) => {
-        chip.classList.toggle("is-active", chip.dataset.granularity === state.historyGranularity);
+    state.historyStart = start;
+    state.historyEnd = end;
+    state.historyPreset = null;
+    state.historyAtLatest = false;
+    toggleCustomRange(false);
+    syncTrendControls();
+    await refreshTrendHistory();
+}
+
+async function shiftTrendWindow(direction) {
+    const win = currentTrendWindow();
+    if (!win.startValue || !win.endValue) return;
+
+    const start = new Date(win.startValue);
+    const end = new Date(win.endValue);
+    const span = end.getTime() - start.getTime();
+    if (!Number.isFinite(span) || span <= 0) return;
+
+    state.historyStart = toDateTimeInput(new Date(start.getTime() + direction * span));
+    state.historyEnd = toDateTimeInput(new Date(end.getTime() + direction * span));
+    state.historyPreset = null;
+    state.historyAtLatest = false;
+    syncTrendControls();
+    await refreshTrendHistory();
+}
+
+async function backToLatestTrend() {
+    state.historyPreset = state.historyLastPreset || "3d";
+    state.historyAtLatest = true;
+    syncTrendControls();
+    await refreshTrendHistory();
+}
+
+async function selectTrendGranularity(mode) {
+    if (!GRANULARITY_SHORT_LABELS[mode]) return;
+    state.historyGranularity = mode;
+    toggleGranularityMenu(false);
+    syncTrendControls();
+    await refreshTrendHistory();
+}
+
+function lastValue(rows, key) {
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+        const raw = rows[i]?.[key];
+        if (raw == null) continue;
+        const value = Number(raw);
+        if (Number.isFinite(value)) return value;
+    }
+    return null;
+}
+
+function updateTrendCells(rows) {
+    METRICS.forEach((metric) => {
+        const el = document.getElementById(`trend-latest-${metric.key}`);
+        if (!el) return;
+        const value = lastValue(rows, metric.key);
+        el.textContent = value == null ? "--" : `${value.toFixed(metric.decimals)}${metric.unit}`;
     });
 }
 
-function trendWindow() {
-    if (state.historyMode === "preset") {
-        const end = new Date();
-        const start = new Date(end.getTime() - state.historyHours * 3600 * 1000);
-        return { startValue: toDateTimeInput(start), endValue: toDateTimeInput(end) };
+async function refreshTrendHistory() {
+    if (!state.selectedDeviceId) return;
+
+    const win = currentTrendWindow();
+    if (!win.startValue || !win.endValue) {
+        showToast("请填写起止时间", "error");
+        return;
     }
-    const startInput = document.getElementById("history-start");
-    const endInput = document.getElementById("history-end");
-    return {
-        startValue: startInput ? startInput.value : "",
-        endValue: endInput ? endInput.value : "",
-    };
+    if (win.startValue >= win.endValue) {
+        showToast("起始时间必须早于结束时间", "error");
+        return;
+    }
+
+    const result = await apiGet("/data/history", {
+        device_id: state.selectedDeviceId,
+        start_time: toApiTime(win.startValue),
+        end_time: toApiTime(win.endValue),
+        granularity: state.historyGranularity,
+        limit: 600,
+    });
+    if (!result.ok) {
+        showToast(result.msg || "历史数据加载失败", "error");
+        return;
+    }
+
+    state.historyEffectiveGranularity = result.payload.filters?.granularity || "raw";
+    renderTrendRangeLabel(win);
+    updateGranularityLabel();
+    applyHistory(result.payload.data?.rows || []);
 }
 
 function getRangeLabel(hours) {
