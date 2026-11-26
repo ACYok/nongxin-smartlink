@@ -136,6 +136,7 @@ function initPageModules() {
     if (currentPage === "main") buildMetricCards();
     if (currentPage === "trend") {
         buildTrendGrid();
+        bindTrendPointer();
         syncTrendControls();
         if (!state.historyAtLatest && state.historyStart && state.historyEnd) {
             refreshTrendHistory();
@@ -1180,6 +1181,73 @@ function disposeTrendCharts() {
 
 function resizeTrendCharts() {
     state.historyCharts.forEach(({ instance }) => instance.resize());
+}
+
+function bindTrendPointer() {
+    const grid = document.getElementById("trend-grid");
+    if (!grid || grid.dataset.pointerBound === "1") return;
+    grid.dataset.pointerBound = "1";
+    grid.addEventListener("mousemove", handleTrendPointer);
+    grid.addEventListener("click", handleTrendPointer);
+    grid.addEventListener("mouseleave", hideTrendPointer);
+}
+
+function handleTrendPointer(event) {
+    const cell = event.target.closest(".trend-cell");
+    const chartEl = cell && cell.querySelector(".trend-chart");
+    if (!chartEl || !state.historyRows.length) return;
+
+    const entry = state.historyCharts.find((item) => item.key === cell.dataset.metric);
+    if (!entry) return;
+
+    const rect = chartEl.getBoundingClientRect();
+    const raw = entry.instance.convertFromPixel(
+        { seriesIndex: 0 },
+        [event.clientX - rect.left, event.clientY - rect.top]
+    );
+    const rawIndex = Array.isArray(raw) ? raw[0] : raw;
+    if (!Number.isFinite(rawIndex)) return;
+
+    const index = Math.max(0, Math.min(state.historyRows.length - 1, Math.round(rawIndex)));
+    const px = entry.instance.convertToPixel({ xAxisIndex: 0 }, index);
+    if (!Number.isFinite(px) || !rect.width) return;
+
+    const percent = Math.max(0, Math.min(100, (px / rect.width) * 100));
+    document.querySelectorAll("#trend-grid .trend-crosshair").forEach((line) => {
+        line.hidden = false;
+        line.style.left = `${percent}%`;
+    });
+    showTrendTooltip(state.historyRows[index], event);
+}
+
+function showTrendTooltip(row, event) {
+    const tip = document.getElementById("trend-hover-tip");
+    const grid = document.getElementById("trend-grid");
+    if (!tip || !grid || !row) return;
+
+    const lines = METRICS.map((metric) => {
+        const raw = row[metric.key];
+        const value = raw == null ? "无数据" : `${Number(raw).toFixed(metric.decimals)}${metric.unit}`;
+        return `<span class="tt-row"><i style="background:${metric.color}"></i>${metric.label}<b>${value}</b></span>`;
+    }).join("");
+    tip.innerHTML = `<strong>${row.server_time}</strong>${lines}`;
+    tip.hidden = false;
+
+    const gridRect = grid.getBoundingClientRect();
+    const maxLeft = gridRect.width - tip.offsetWidth - 8;
+    const maxTop = gridRect.height - tip.offsetHeight - 8;
+    const left = Math.max(8, Math.min(maxLeft, event.clientX - gridRect.left + 12));
+    const top = Math.max(8, Math.min(maxTop, event.clientY - gridRect.top + 12));
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+}
+
+function hideTrendPointer() {
+    document.querySelectorAll("#trend-grid .trend-crosshair").forEach((line) => {
+        line.hidden = true;
+    });
+    const tip = document.getElementById("trend-hover-tip");
+    if (tip) tip.hidden = true;
 }
 
 /* ── 渲染：历史趋势主图 ────────────────────── */
