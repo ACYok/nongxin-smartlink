@@ -886,7 +886,6 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.7; }
 
 @media (max-width: 1180px) {
     .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .analysis-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .two-grid { grid-template-columns: 1fr; }
     .topbar { flex-wrap: wrap; }
     .topbar-center { order: 3; width: 100%; margin-left: 0; }
