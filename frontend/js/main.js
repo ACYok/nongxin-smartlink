@@ -66,6 +66,7 @@ const state = {
     historyEffectiveGranularity: "auto",
     chart: null,
     historyRows: [],
+    historyRequestId: 0,
     historyCharts: [],
     threshold: null,
     hiddenMetrics: new Set(),
@@ -144,6 +145,7 @@ function initPageModules() {
         ensureEcharts(() => {
             initTrendCharts();
             renderTrendCharts();
+            renderTrendStats(state.historyRows);
         });
     }
     if (currentPage === "report") setupReport();
@@ -675,6 +677,8 @@ async function refreshDashboard({ silent = false } = {}) {
     }
 
     const skipped = { ok: false };
+    if (historyParams) state.historyRequestId += 1;
+    const historyRequestId = state.historyRequestId;
     const [status, realtime, threshold, thresholdHistory, history, alertHistory] = await Promise.all([
         apiGet("/device/status", params),
         apiGet("/data/realtime", params),
@@ -703,7 +707,7 @@ async function refreshDashboard({ silent = false } = {}) {
     }
     if (threshold.ok) applyThreshold(threshold.payload.data);
     if (thresholdHistory.ok) applyThresholdHistory(thresholdHistory.payload.data || []);
-    if (history.ok) {
+    if (history.ok && historyRequestId === state.historyRequestId) {
         state.historyEffectiveGranularity = history.payload.filters?.granularity || state.historyEffectiveGranularity;
         updateGranularityLabel();
         applyHistory(history.payload.data?.rows || []);
@@ -1420,6 +1424,7 @@ function applyHistory(rows) {
     if (currentPage === "trend") {
         updateTrendCells(rows);
         renderTrendCharts();
+        renderTrendStats(rows);
         return;
     }
     renderSparklines();
@@ -2223,6 +2228,83 @@ function updateTrendCells(rows) {
     });
 }
 
+function computeMetricStats(rows, metric) {
+    let weightedSum = 0;
+    let weightSum = 0;
+    let min = null;
+    let minTime = null;
+    let max = null;
+    let maxTime = null;
+    let latest = null;
+    let points = 0;
+
+    for (const row of rows) {
+        const raw = row[metric.key];
+        if (raw == null) continue;
+        const value = Number(raw);
+        if (!Number.isFinite(value)) continue;
+
+        const weight = row.sample_count != null ? Number(row.sample_count) : 1;
+        weightedSum += value * weight;
+        weightSum += weight;
+        points += 1;
+
+        if (min === null || value < min) {
+            min = value;
+            minTime = row.server_time;
+        }
+        if (max === null || value > max) {
+            max = value;
+            maxTime = row.server_time;
+        }
+        latest = value;
+    }
+
+    return {
+        avg: weightSum ? weightedSum / weightSum : null,
+        min,
+        minTime,
+        max,
+        maxTime,
+        latest,
+        points,
+    };
+}
+
+function formatMetricNumber(value, metric) {
+    if (value == null || !Number.isFinite(Number(value))) return "--";
+    return `${Number(value).toFixed(metric.decimals)}${metric.unit}`;
+}
+
+function formatStatTime(serverTime) {
+    return serverTime ? serverTime.slice(5, 16) : "";
+}
+
+function renderTrendStats(rows) {
+    const body = document.getElementById("trend-stats-body");
+    if (!body) return;
+
+    body.innerHTML = METRICS.map((metric) => {
+        const stats = computeMetricStats(rows, metric);
+        const minTime = stats.minTime
+            ? `<span class="trend-stat-time">${formatStatTime(stats.minTime)}</span>`
+            : "";
+        const maxTime = stats.maxTime
+            ? `<span class="trend-stat-time">${formatStatTime(stats.maxTime)}</span>`
+            : "";
+        return `
+            <tr>
+                <td class="trend-stat-name"><i style="background:${metric.color}"></i>${metric.label}</td>
+                <td class="num">${formatMetricNumber(stats.avg, metric)}</td>
+                <td class="num">${formatMetricNumber(stats.min, metric)}${minTime}</td>
+                <td class="num">${formatMetricNumber(stats.max, metric)}${maxTime}</td>
+                <td class="num">${formatMetricNumber(stats.latest, metric)}</td>
+                <td class="num">${stats.points || "--"}</td>
+            </tr>
+        `;
+    }).join("");
+}
+
 async function refreshTrendHistory() {
     if (!state.selectedDeviceId) return;
 
@@ -2236,6 +2318,8 @@ async function refreshTrendHistory() {
         return;
     }
 
+    state.historyRequestId += 1;
+    const requestId = state.historyRequestId;
     const result = await apiGet("/data/history", {
         device_id: state.selectedDeviceId,
         start_time: toApiTime(win.startValue),
@@ -2243,6 +2327,7 @@ async function refreshTrendHistory() {
         granularity: state.historyGranularity,
         limit: 600,
     });
+    if (requestId !== state.historyRequestId) return;
     if (!result.ok) {
         showToast(result.msg || "历史数据加载失败", "error");
         return;
