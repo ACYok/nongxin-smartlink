@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;900&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="../css/style.css?v=16">
+    <link rel="stylesheet" href="../css/style.css?v=17">
 </head>
 <body data-page="trend">
     <div class="bg-scene" aria-hidden="true">
@@ -126,69 +126,67 @@
 
         <main class="page-shell">
             <section class="view-section is-active" id="view-trend">
-                <!-- 历史趋势 -->
                 <section class="panel chart-panel reveal">
                     <div class="section-head">
                         <div>
                             <p class="section-eyebrow">HISTORY TREND</p>
                             <h2>历史趋势与分析</h2>
                         </div>
-                        <div class="head-tools">
-                            <div class="metric-toggles" id="metric-toggles"></div>
-                            <div class="range-switch" id="history-range">
-                                <button type="button" class="range-btn" data-hours="1">1h</button>
-                                <button type="button" class="range-btn is-active" data-hours="24">24h</button>
-                                <button type="button" class="range-btn" data-hours="168">7d</button>
+                        <button id="export-history" class="btn btn-ghost" type="button">导出 CSV</button>
+                    </div>
+
+                    <div class="trend-toolbar">
+                        <div class="range-switch" id="history-range">
+                            <button type="button" class="range-btn" data-preset="24h">24小时</button>
+                            <button type="button" class="range-btn" data-preset="3d">3天</button>
+                            <button type="button" class="range-btn" data-preset="7d">7天</button>
+                            <button type="button" class="range-btn" data-preset="30d">30天</button>
+                        </div>
+
+                        <div class="custom-range">
+                            <button id="custom-range-toggle" class="btn btn-ghost" type="button" aria-expanded="false">自定义 ▾</button>
+                            <div class="range-popover" id="range-popover" hidden>
+                                <label class="range-field"><span>起</span><input type="datetime-local" id="history-start" class="date-input"></label>
+                                <label class="range-field"><span>止</span><input type="datetime-local" id="history-end" class="date-input"></label>
+                                <button id="history-query" class="btn btn-primary" type="button">应用</button>
                             </div>
-                            <input type="datetime-local" id="history-start" class="date-input" aria-label="起始时间">
-                            <span class="range-sep">~</span>
-                            <input type="datetime-local" id="history-end" class="date-input" aria-label="结束时间">
-                            <button id="history-query" class="btn btn-ghost" type="button">查询</button>
-                            <div class="chip-row" id="history-granularity">
-                                <button type="button" class="chip is-active" data-granularity="auto">自动</button>
-                                <button type="button" class="chip" data-granularity="raw">原始</button>
-                                <button type="button" class="chip" data-granularity="1m">1分钟</button>
-                                <button type="button" class="chip" data-granularity="10m">10分钟</button>
-                                <button type="button" class="chip" data-granularity="1h">1小时</button>
-                                <button type="button" class="chip" data-granularity="1d">1天</button>
-                            </div>
-                            <button id="export-history" class="btn btn-ghost" type="button">导出 CSV</button>
+                        </div>
+
+                        <div class="range-pager">
+                            <button id="history-prev" class="btn btn-ghost btn-icon" type="button" title="上一段">◀</button>
+                            <button id="history-next" class="btn btn-ghost btn-icon" type="button" title="下一段">▶</button>
+                        </div>
+
+                        <div class="history-range-text">
+                            <span id="history-range-label">--</span>
+                            <span class="granularity-wrap">
+                                <button id="granularity-toggle" class="granularity-btn" type="button" aria-expanded="false">精度 <b id="granularity-current">--</b> ▾</button>
+                                <div class="granularity-menu" id="granularity-menu" hidden>
+                                    <button type="button" class="granularity-item" data-granularity="auto"><span>自动</span><small>按范围选择</small></button>
+                                    <button type="button" class="granularity-item" data-granularity="raw"><span>原始采样</span><small>长区间仅返回最后 600 条</small></button>
+                                    <button type="button" class="granularity-item" data-granularity="1m"><span>1 分钟</span></button>
+                                    <button type="button" class="granularity-item" data-granularity="10m"><span>10 分钟</span></button>
+                                    <button type="button" class="granularity-item" data-granularity="1h"><span>1 小时</span></button>
+                                    <button type="button" class="granularity-item" data-granularity="1d"><span>1 天</span></button>
+                                </div>
+                            </span>
+                            <button id="history-latest" class="btn btn-ghost" type="button" hidden>回到最新</button>
                         </div>
                     </div>
-                    <p class="range-hint" id="range-hint"></p>
-                    <div id="history-chart" class="chart"></div>
-                    <div class="analysis-list" id="analysis-list">
-                        <div class="empty-state">等待统计分析</div>
-                    </div>
-                </section>
 
-                <!-- 概览统计 -->
-                <section class="insight-grid reveal">
-                    <article class="insight-card">
-                        <span class="insight-label env-temp">环境温度</span>
-                        <strong id="summary-temp" class="insight-value">--</strong>
-                        <small id="summary-temp-detail">等待统计数据</small>
-                    </article>
-                    <article class="insight-card">
-                        <span class="insight-label env-humidity">环境湿度</span>
-                        <strong id="summary-humidity" class="insight-value">--</strong>
-                        <small id="summary-humidity-detail">等待统计数据</small>
-                    </article>
-                    <article class="insight-card">
-                        <span class="insight-label soil-humidity">土壤湿度</span>
-                        <strong id="summary-soil" class="insight-value">--</strong>
-                        <small id="summary-soil-detail">等待统计数据</small>
-                    </article>
-                    <article class="insight-card">
-                        <span class="insight-label brightness">光照强度</span>
-                        <strong id="summary-brightness" class="insight-value">--</strong>
-                        <small id="summary-brightness-detail">等待统计数据</small>
-                    </article>
-                    <article class="insight-card">
-                        <span class="insight-label co2">CO₂ 浓度</span>
-                        <strong id="summary-co2" class="insight-value">--</strong>
-                        <small id="summary-co2-detail">等待统计数据</small>
-                    </article>
+                    <div class="trend-grid" id="trend-grid">
+                        <div class="trend-hover-tip" id="trend-hover-tip" hidden></div>
+                    </div>
+
+                    <div class="trend-stats">
+                        <table>
+                            <thead>
+                                <tr><th>指标</th><th>平均</th><th>最低</th><th>最高</th><th>最新</th><th>数据点</th></tr>
+                            </thead>
+                            <tbody id="trend-stats-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="trend-stats-note">统计基于当前精度</p>
                 </section>
             </section>
 
@@ -244,7 +242,7 @@
             }
             function loadApp() {
                 var script = document.createElement("script");
-                script.src = "../js/main.js?v=16";
+                script.src = "../js/main.js?v=17";
                 document.body.appendChild(script);
             }
             loadEcharts();

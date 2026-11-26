@@ -122,7 +122,7 @@ window.addEventListener("load", async () => {
 function initPageModules() {
     if (currentPage === "main") buildMetricCards();
     if (currentPage === "trend") {
-        buildMetricToggles();
+        buildTrendGrid();
         syncHistoryControls();
         if (state.historyMode === "custom" && state.historyStart && state.historyEnd) {
             refreshHistoryAndSummary();
@@ -134,6 +134,33 @@ function initPageModules() {
     }
     if (currentPage === "report") setupReport();
     if (currentPage === "config") initConfigTabs();
+}
+
+/* 趋势页网格：五个指标格 + 图例，节点供后续任务使用 */
+function buildTrendGrid() {
+    const grid = document.getElementById("trend-grid");
+    if (!grid) return;
+
+    const cells = METRICS.map((metric) => `
+        <article class="trend-cell" data-metric="${metric.key}">
+            <header class="trend-cell-head">
+                <span class="trend-cell-name">${metric.label}</span>
+                <strong class="trend-cell-latest" id="trend-latest-${metric.key}">--</strong>
+            </header>
+            <div class="trend-chart" id="trend-chart-${metric.key}">
+                <span class="trend-crosshair" hidden></span>
+                <span class="trend-empty" id="trend-empty-${metric.key}" hidden>当前范围暂无数据</span>
+            </div>
+        </article>
+    `).join("");
+
+    const legend = `
+        <aside class="trend-legend">
+            ${METRICS.map((metric) => `<span class="row"><span><i style="background:${metric.color}"></i>${metric.label}</span></span>`).join("")}
+            <span>虚线 · 阈值　　没有数据的时间段留空，不连线</span>
+        </aside>`;
+
+    grid.innerHTML = `<div class="trend-hover-tip" id="trend-hover-tip" hidden></div>${cells}${legend}`;
 }
 
 /* ══════════ 侧栏导航：只替换内容区，顶栏与侧栏保持不变 ══════════ */
@@ -416,40 +443,6 @@ function bindContentEvents() {
             if (name === "led") sendCommand("set_led", { mode: "manual", brightness: value });
             else if (name === "fan") sendCommand("set_fan", { mode: "manual", speed: value });
             else sendCommand("set_pump", { mode: "manual", speed: value });
-        });
-    });
-
-    document.querySelectorAll("#history-range .range-btn").forEach((button) => {
-        button.addEventListener("click", async () => {
-            state.historyMode = "preset";
-            state.historyHours = Number.parseInt(button.dataset.hours, 10);
-            setRangeButtonState(state.historyHours);
-            syncHistoryInputs();
-            await refreshHistoryAndSummary();
-        });
-    });
-
-    ["history-start", "history-end"].forEach((id) => {
-        on(id, "change", async () => {
-            state.historyMode = "custom";
-            setRangeButtonState(null);
-            await refreshHistoryAndSummary();
-        });
-    });
-
-    on("history-query", "click", async () => {
-        state.historyMode = "custom";
-        setRangeButtonState(null);
-        await refreshHistoryAndSummary();
-    });
-
-    document.querySelectorAll("#history-granularity .chip").forEach((chip) => {
-        chip.addEventListener("click", async () => {
-            state.historyGranularity = chip.dataset.granularity;
-            document.querySelectorAll("#history-granularity .chip").forEach((item) => {
-                item.classList.toggle("is-active", item === chip);
-            });
-            await refreshHistoryAndSummary();
         });
     });
 
