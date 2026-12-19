@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Merry Christmas · 647</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%84%3C/text%3E%3C/svg%3E">
+<style>
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #000;
+    background: radial-gradient(circle at 50% 42%, #06080f 0%, #000 68%);
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #stage {
+    position: fixed; inset: 0;
+    overflow: hidden;
+    background: #000;
+    cursor: grab;
+    touch-action: none;
+  }
+  #stage.dragging { cursor: grabbing; }
+  #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #ui { pointer-events: none; }
+  #hint {
+    position: fixed; right: 18px; top: 14px;
+    font: 12px/1.6 ui-monospace, "Cascadia Code", Consolas, monospace;
+    color: rgba(190, 214, 255, .45); letter-spacing: .08em; white-space: nowrap;
+    transition: opacity 1.4s ease; pointer-events: none; user-select: none;
+  }
+  #hint.gone { opacity: 0; }
+  #hint b { font-weight: 400; color: rgba(220, 236, 255, .75); }
+  #nogl {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    color: #9fb6d8; font: 14px/1.8 ui-monospace, monospace; text-align: center;
+  }
+  @media (max-width: 640px) { #hint { font-size: 10px; letter-spacing: .04em; right: 10px; top: 10px; } }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl"></canvas>
+  <canvas id="ui"></canvas>
+  <div id="nogl">你的浏览器不支持 WebGL，也没有可用的 Canvas2D。<br>请换用 Chrome / Edge / Firefox / Safari 最新版。</div>
+</div>
+<div id="hint"><b>拖动</b>旋转 · <b>滚轮</b>缩放 · <b>空格</b>暂停 · <b>F</b> 全屏 · <b>H</b> 文字 · <b>G</b> 辉光</div>
+
+<script>
+"use strict";
+/* =========================================================================
+ *  圣诞树粒子动画 —— ZekangLi-Zico/Christmas-Tree (tree.py) 的网页移植版
+ *  原始版本：Python + pygame，3D 粒子投影 + 2D 雪花
+ *  本版本：单文件 HTML，WebGL 渲染全部粒子，Canvas2D 叠加雪花与文字
+ *  数学部分（粒子生成、相机、透视投影、旋转速度）与原始代码逐行等价
+ * ========================================================================= */
+
+/* ---------------- 全局参数（原样照搬 tree.py） ---------------- */
+const VW = 1600, VH = 900;                 // 虚拟画布尺寸
+const TAU = Math.PI * 2;
+
+const TREE_POINTS   = 50000;
+const GROUND_POINTS = 4000;
+const STAR_POINTS   = 1200;
+const HEART_POINTS  = 1000;
+const SNOW2D_POINTS = 10;
+
+const CAM_DIST   = 13;
+const CAM_HEIGHT = 6.0;
+const PITCH      = -0.25;
+const PITCH_COS  = Math.cos(PITCH);
+const PITCH_SIN  = Math.sin(PITCH);
+const TREE_HEIGHT = 12.0;
+
+const TOTAL_POINTS = TREE_POINTS + GROUND_POINTS + STAR_POINTS + HEART_POINTS;
+
+/* 光点缩放：原版 pygame 画不透明实心圆，GL 的柔边圆点会显得细，稍微放大补偿 */
+const POINT_SCALE = 1.45;
+
+/* ---------------- 可复现随机数（?seed=123 固定图案） ---------------- */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const SEED = new URLSearchParams(location.search).get("seed");
+const rnd = SEED ? mulberry32((parseInt(SEED, 10) || 1) >>> 0) : Math.random;
+
+const uniform = (a, b) => a + (b - a) * rnd();
+const randint = (a, b) => Math.floor(a + (b - a + 1) * rnd());
+const choice  = (arr) => arr[Math.floor(rnd() * arr.length)];
+let gaussSpare = null;
+function gauss(mu, sigma) {
+  if (gaussSpare !== null) { const v = gaussSpare; gaussSpare = null; return mu + sigma * v; }
+  let u, v, s;
+  do { u = rnd() * 2 - 1; v = rnd() * 2 - 1; s = u * u + v * v; } while (s >= 1 || s === 0);
+  const m = Math.sqrt(-2 * Math.log(s) / s);
+  gaussSpare = v * m;
+  return mu + sigma * u * m;
+}
+
+/* ---------------- 粒子容器 ---------------- */
+const POS = new Float32Array(TOTAL_POINTS * 3);   // x, y, z（模型坐标）
+const COL = new Uint8Array(TOTAL_POINTS * 3);     // r, g, b
+let pCount = 0;
+function push(x, y, z, r, g, b) {
+  const i = pCount * 3;
+  POS[i] = x; POS[i + 1] = y; POS[i + 2] = z;
+  COL[i] = r; COL[i + 1] = g; COL[i + 2] = b;
+  pCount++;
+}
+
+/* ============ 1. 圣诞树（70% 螺旋灯带 + 30% 随机填充） ============ */
+function genTreePoints() {
+  const loops = 9;
+  const spiralN = Math.floor(TREE_POINTS * 0.7);
+
+  for (let k = 0; k < spiralN; k++) {
+    const u = rnd();
+    const h = Math.pow(u, 1.6);                     // 底部密、顶部稀
+    const y = TREE_HEIGHT * h + 0.2;
+
+    let baseR = Math.pow(1 - h, 1.1) * 3.2;
+    const branchWave = Math.max(0, Math.sin((h * 5.8 + 0.15) * TAU));   // 树枝层次
+    baseR *= 1.0 + 0.65 * branchWave;
+
+    const t = u * loops * TAU;
+    const angle = t + uniform(-0.22, 0.22);
+    const r = baseR * uniform(0.85, 1.08);
+
+    const x = Math.cos(angle) * r;
+    const z = Math.sin(angle) * r;
+
+    let midBoost = 1.0 - Math.abs(h - 0.55) * 1.5;  // 中段更亮
+    midBoost = Math.max(0.15, midBoost);
+    const baseG = 155 + Math.floor(90 * midBoost);
+    const baseB = 185 + Math.floor(70 * midBoost);
+
+    let cr = 255;
+    let cg = Math.min(255, baseG + randint(-15, 20));
+    let cb = Math.min(255, baseB + randint(-15, 35));
+
+    if (rnd() < 0.08) {                              // 点缀更亮的小灯
+      cr = 255;
+      cg = 255 - randint(0, 35);
+      cb = 230 + randint(0, 25);
+    }
+    push(x, y, z, cr, cg, cb);
+  }
+
+  const fillN = TREE_POINTS - spiralN;
+  for (let k = 0; k < fillN; k++) {
+    const h = Math.pow(rnd(), 1.9);
+    const y = TREE_HEIGHT * h + 0.2 + uniform(-0.08, 0.08);
+
+    let baseR = Math.pow(1 - h, 1.1) * 4.3;
+    const branchWave = Math.max(0, Math.sin((h * 5.8 + 0.15) * TAU));
+    baseR *= 1.0 + 0.65 * branchWave;
+
+    const r = baseR * Math.sqrt(rnd());              // 偏外圈，蓬松边缘
+    const angle = rnd() * TAU;
+
+    const x = Math.cos(angle) * r + uniform(-0.08, 0.08);
+    const z = Math.sin(angle) * r + uniform(-0.08, 0.08);
+
+    push(x, y, z, 255, randint(165, 225), randint(190, 250));
+  }
+}
+
+/* ============ 2. 地面光环（法阵盘子） ============ */
+function genGroundPoints() {
+  const rings = [4.6, 6.0, 7.4, 8.8, 10.2, 11.4];
+  for (let k = 0; k < GROUND_POINTS; k++) {
+    const rr = choice(rings);
+    const r = gauss(rr, 0.3);
+    const theta = rnd() * TAU;
+    const x = Math.cos(theta) * r;
+    const z = Math.sin(theta) * r;
+    const y = -0.25;
+
+    const c = rnd() < 0.15 ? randint(235, 255) : randint(190, 235);
+    push(x, y, z, c, c, 255);
+  }
+}
+
+/* ============ 3. 空中 3D 小亮点（随场景旋转） ============ */
+function genStarPoints() {
+  for (let k = 0; k < STAR_POINTS; k++) {
+    const x = uniform(-18, 18);
+    const z = uniform(-18, 18);
+    const y = uniform(3.0, 18.0);
+    const base = randint(215, 255);
+    push(x, y, z, base, base, 255);
+  }
+}
+
+/* ============ 4. 树顶 3D 爱心（隐式方程采样） ============ */
+function genHeartPoints() {
+  const scale = 0.9;
+  const topY = TREE_HEIGHT + 0.05;
+  let n = 0;
+  while (n < HEART_POINTS) {
+    const x = uniform(-1.3, 1.3);
+    const y = uniform(-1.4, 1.4);
+    // (x² + y² - 1)³ - x²·y³ <= 0
+    const f = Math.pow(x * x + y * y - 1.0, 3) - x * x * (y * y * y);
+    if (f <= 0) {
+      const wx = x * scale * 0.8;
+      const wy = topY + (y + 1.0) * scale * 0.5;
+      const wz = uniform(-0.18, 0.18);
+
+      const dist = Math.hypot(x, y);
+      const factor = Math.max(0.35, 1.15 - 0.5 * dist);
+      let g = Math.floor(130 * factor + 80);
+      let b = Math.floor(190 * factor + 70);
+      g = Math.max(120, Math.min(255, g));
+      b = Math.max(120, Math.min(255, b));
+      push(wx, wy, wz, 255, g, b);
+      n++;
+    }
+  }
+}
+
+/* ---------------- 生成场景 ---------------- */
+genTreePoints();
+genGroundPoints();
+genStarPoints();
+genHeartPoints();
+
+/* =========================================================================
+ *  前景 2D 大雪花（对应 init_snow2d / update_snow2d / draw_snow2d）
+ * ========================================================================= */
+const flakes = [];
+let snowL = 0, snowR = VW;     // 雪花生成的横向范围（竖屏裁边时会收窄）
+function newFlake() {
+  const x = uniform(snowL, snowR);
+  const y = uniform(-80, -10);
+  const radius = uniform(10.0, 16.0);
+  const speed = uniform(30.0, 45.0);
+  const life = (VH + 80 - y) / speed;
+  return { x, y, radius, speed, life, maxLife: life };
+}
+for (let i = 0; i < SNOW2D_POINTS; i++) flakes.push(newFlake());
+
+function respawnFlake(f) { Object.assign(f, newFlake()); }
+
+function updateSnow(dt) {
+  for (const f of flakes) {
+    f.y += f.speed * dt;
+    f.life -= dt;
+    if (f.life <= 0 || f.y > VH + 50) respawnFlake(f);
+  }
+}
+
+/* 预渲染雪花贴图：与 pygame 版一致的五层同心圆（1/20、1/12、1/6、1/3、1） */
+function makeFlakeSprite() {
+  const S = 160, c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d");
+  const R = S / 2;
+  const layers = [[1.30, 1 / 20], [1.00, 1 / 12], [0.75, 1 / 6], [0.55, 1 / 3], [0.45, 1.0]];
+  for (const [k, a] of layers) {
+    g.beginPath();
+    g.arc(R, R, (k / 1.30) * R, 0, TAU);
+    g.fillStyle = "rgba(255,255,255," + a + ")";
+    g.fill();
+  }
+  return c;
+}
+const flakeSprite = makeFlakeSprite();
+
+/* =========================================================================
+ *  渲染器
+ * ========================================================================= */
+const stage    = document.getElementById("stage");
+const glCanvas = document.getElementById("gl");
+const uiCanvas = document.getElementById("ui");
+const uiCtx    = uiCanvas.getContext("2d");
+
+const params = new URLSearchParams(location.search);
+const force2D = params.get("renderer") === "2d";
+
+let gl = null, prog = null, posBuf = null, colBuf = null;
+let U = {};                                    // uniform 位置
+let gl2d = null;                               // 2D 回退用的上下文
+let useGL = false;
+
+function initGL() {
+  if (force2D) return false;
+  const opts = { alpha: false, antialias: false, depth: true, premultipliedAlpha: false,
+                 preserveDrawingBuffer: false, powerPreference: "high-performance" };
+  gl = glCanvas.getContext("webgl", opts) || glCanvas.getContext("experimental-webgl", opts);
+  if (!gl) return false;
+
+  const VS = `
+    attribute vec3 aPos;
+    attribute vec3 aColor;
+    uniform float uAngle, uCamDist, uCamHeight, uZoom;
+    uniform float uPitchCos, uPitchSin, uPixelGain, uPointScale;
+    uniform float uViewScaleX, uViewScaleY;
+    uniform vec2 uViewOffset;
+    varying vec3 vColor;
+    void main() {
+      float ca = cos(uAngle), sa = sin(uAngle);
+      float xz = aPos.x * ca - aPos.z * sa;
+      float zz = aPos.x * sa + aPos.z * ca;
+
+      float yp = aPos.y * uPitchCos - zz * uPitchSin;
+      float zp = aPos.y * uPitchSin + zz * uPitchCos + uCamDist;
+      yp -= uCamHeight;
+      zp = max(zp, 0.12);
+
+      float f = (900.0 * 0.63) / zp * uZoom;
+      // ndc = (sx - W/2)/(W/2), (H/2 - sy)/(H/2)
+      vec2 ndc = vec2(xz * f / 800.0 * uViewScaleX + uViewOffset.x,
+                      yp * f / 450.0 * uViewScaleY + uViewOffset.y);
+      gl_Position = vec4(ndc.x, ndc.y, -1.0 + zp * (2.0 / 60.0), 1.0);
+
+      float sz = max(1.0, 3.6 - zp * 0.13) * uPixelGain * uZoom * uPointScale;
+      gl_PointSize = clamp(sz, 1.0, 64.0);
+
+      vColor = aColor;
+    }`;
+
+  const FS = `
+    precision mediump float;
+    varying vec3 vColor;
+    uniform float uAdditive, uIntensity;
+    void main() {
+      vec2 d = gl_PointCoord * 2.0 - 1.0;
+      float r2 = dot(d, d);
+      if (r2 > 1.0) discard;
+      float edge = clamp((1.0 - r2) * 3.4, 0.0, 1.0);   // 实心圆点 + 柔边
+      if (uAdditive > 0.5) {
+        gl_FragColor = vec4(vColor * edge * uIntensity, 1.0);
+      } else {
+        gl_FragColor = vec4(vColor, edge);
+      }
+    }`;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error(gl.getShaderInfoLog(s)); return null;
+    }
+    return s;
+  }
+  const vs = compile(gl.VERTEX_SHADER, VS);
+  const fs = compile(gl.FRAGMENT_SHADER, FS);
+  if (!vs || !fs) return false;
+
+  prog = gl.createProgram();
+  gl.attachShader(prog, vs); gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    console.error(gl.getProgramInfoLog(prog)); return false;
+  }
+  gl.useProgram(prog);
+
+  posBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, POS, gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(prog, "aPos");
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+
+  colBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, colBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, COL, gl.STATIC_DRAW);
+  const aColor = gl.getAttribLocation(prog, "aColor");
+  gl.enableVertexAttribArray(aColor);
+  gl.vertexAttribPointer(aColor, 3, gl.UNSIGNED_BYTE, true, 0, 0);
+
+  ["uAngle", "uCamDist", "uCamHeight", "uZoom", "uPitchCos", "uPitchSin",
+   "uPixelGain", "uPointScale", "uAdditive", "uIntensity",
+   "uViewScaleX", "uViewScaleY", "uViewOffset"].forEach((n) => {
+    U[n] = gl.getUniformLocation(prog, n);
+  });
+
+  gl.clearColor(0, 0, 0, 1);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LESS);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+  useGL = true;
+  return true;
+}
+
+function init2D() {
+  try { gl2d = glCanvas.getContext("2d"); } catch (_) { gl2d = null; }
+  useGL = false;
+  return !!gl2d;
+}
+
+/* ---------------- 2D 回退渲染（保守但能跑） ---------------- */
+const FB_COUNT = 256;
+const fbBucket = new Uint16Array(TOTAL_POINTS);
+const fbSX = new Float32Array(TOTAL_POINTS);
+const fbSY = new Float32Array(TOTAL_POINTS);
+const fbSZ = new Float32Array(TOTAL_POINTS);
+const fbStart = new Uint32Array(FB_COUNT + 1);
+const fbOrder = new Uint32Array(TOTAL_POINTS);
+
+function render2D(angle) {
+  const g = gl2d;
+  const W = glCanvas.width, H = glCanvas.height;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = "source-over";
+  g.globalAlpha = 1;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, W, H);
+
+  // 之后全部按虚拟坐标 1600×900 作画，view 负责映射到屏幕
+  g.setTransform(view.s, 0, 0, view.s, view.sx, view.sy);
+
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  fbStart.fill(0);
+
+  let n = 0;
+  for (let i = 0; i < TOTAL_POINTS; i++) {
+    const x = POS[i * 3], y = POS[i * 3 + 1], z = POS[i * 3 + 2];
+    const xz = x * ca - z * sa;
+    const zz = x * sa + z * ca;
+    let yp = y * PITCH_COS - zz * PITCH_SIN;
+    let zp = y * PITCH_SIN + zz * PITCH_COS + CAM_DIST;
+    yp -= CAM_HEIGHT;
+    if (zp <= 0.12) continue;
+
+    const f = (VH * 0.63) / zp * zoom;
+    const sx = VW / 2 + xz * f;
+    const sy = VH / 2 - yp * f;
+    if (sx < view.visL - 20 || sx > view.visR + 20 || sy < -20 || sy > VH + 20) continue;
+
+    const b = (COL[i * 3 + 1] >> 4) * 16 + (COL[i * 3 + 2] >> 4);
+    fbSX[n] = sx; fbSY[n] = sy;
+    fbSZ[n] = Math.max(1, 3.6 - zp * 0.13);
+    fbBucket[n] = b;
+    fbStart[b + 1]++;
+    n++;
+  }
+  for (let b = 0; b < FB_COUNT; b++) fbStart[b + 1] += fbStart[b];
+
+  const cursor = fbStart.slice(0, FB_COUNT);
+  for (let i = 0; i < n; i++) fbOrder[cursor[fbBucket[i]]++] = i;
+
+  for (let b = 0; b < FB_COUNT; b++) {
+    const from = fbStart[b], to = fbStart[b + 1];
+    if (from === to) continue;
+    g.fillStyle = "rgb(255," + (((b >> 4) & 15) * 16 + 8) + "," + ((b & 15) * 16 + 8) + ")";
+    g.beginPath();
+    for (let k = from; k < to; k++) {
+      const i = fbOrder[k], sz = fbSZ[i];
+      g.rect(fbSX[i] - sz * 0.5, fbSY[i] - sz * 0.5, sz, sz);
+    }
+    g.fill();
+  }
+}
+
+/* ---------------- 主渲染 ---------------- */
+let angle = parseFloat(params.get("angle") || "0") || 0;
+let zoom = Math.max(0.55, Math.min(2.8, parseFloat(params.get("zoom") || "1") || 1));
+let paused = params.get("paused") === "1";
+let showText = params.get("text") !== "0";
+let glowMode = params.get("glow") === "1";   // true = 相加辉光；false = 深度遮挡（更接近原版）
+
+function drawGL() {
+  gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(prog);
+  gl.uniform1f(U.uAngle, angle);
+  gl.uniform1f(U.uCamDist, CAM_DIST);
+  gl.uniform1f(U.uCamHeight, CAM_HEIGHT);
+  gl.uniform1f(U.uZoom, zoom);
+  gl.uniform1f(U.uPitchCos, PITCH_COS);
+  gl.uniform1f(U.uPitchSin, PITCH_SIN);
+  gl.uniform1f(U.uPixelGain, view.s);
+  gl.uniform1f(U.uPointScale, POINT_SCALE);
+  gl.uniform1f(U.uViewScaleX, view.scaleX);
+  gl.uniform1f(U.uViewScaleY, view.scaleY);
+  gl.uniform2f(U.uViewOffset, view.ox, view.oy);
+
+  if (glowMode) {
+    gl.disable(gl.DEPTH_TEST);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.uniform1f(U.uAdditive, 1.0);
+    gl.uniform1f(U.uIntensity, 0.62);
+  } else {
+    gl.enable(gl.DEPTH_TEST);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform1f(U.uAdditive, 0.0);
+    gl.uniform1f(U.uIntensity, 1.0);
+  }
+  gl.drawArrays(gl.POINTS, 0, pCount);
+}
+
+function drawUI() {
+  const g = uiCtx;
+  const W = uiCanvas.width, H = uiCanvas.height;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, W, H);
+
+  const s = view.s;                       // 1 虚拟像素 = s 设备像素
+  g.setTransform(s, 0, 0, s, view.sx, view.sy);
+
+  /* ---- 前景大雪花 ---- */
+  for (const f of flakes) {
+    if (f.maxLife <= 0) continue;
+    const phase = f.life / f.maxLife;
+    const alpha = phase > 0.3 ? 1 : Math.max(0, Math.min(1, phase / 0.3));
+    if (alpha <= 0) continue;
+    const R = f.radius * 1.30;
+    g.globalAlpha = alpha;
+    g.drawImage(flakeSprite, f.x - R, f.y - R, R * 2, R * 2);
+  }
+  g.globalAlpha = 1;
+
+  /* ---- 文字（桌面端与原版同位置：x=40, y=H/3；竖屏时挪到可见区域内） ---- */
+  if (showText) {
+    g.fillStyle = "#fff";
+    g.textBaseline = "top";
+    g.textAlign = "left";
+    if (view.portrait) {
+      const x = view.visL + 22, y = 38, fs = 30;
+      g.font = fs + 'px "Monotype Corsiva", "Segoe Script", "Brush Script MT", "Apple Chancery", cursive';
+      g.fillText("Merry Christmas", x, y);
+      const m = g.measureText("Merry Christmas");
+      const th = (m.actualBoundingBoxAscent || fs * 0.76) + (m.actualBoundingBoxDescent || fs * 0.26);
+      g.fillText("647", x, y + th + 8);
+    } else {
+      g.font = '45px "Monotype Corsiva", "Segoe Script", "Brush Script MT", "Apple Chancery", cursive';
+      g.fillText("Merry Christmas", 40, VH / 3);
+      const m = g.measureText("Merry Christmas");
+      const th = (m.actualBoundingBoxAscent || 34) + (m.actualBoundingBoxDescent || 12);
+      g.fillText("647", 40, VH / 3 + th + 10);
+    }
+  }
+}
+
+/* ---------------- 尺寸自适应 ---------------- */
+/* 虚拟画布(1600×900) → 屏幕的映射：横屏等比完整显示（黑边），竖屏铺满裁掉两侧 */
+const view = { s: 1, sx: 0, sy: 0, scaleX: 1, scaleY: 1, ox: 0, oy: 0, portrait: false, visL: 0, visR: VW };
+let dpr = 1;
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const r = stage.getBoundingClientRect();
+  let w = Math.max(1, Math.round(r.width * dpr));
+  let h = Math.max(1, Math.round(r.height * dpr));
+  // 超大屏限制像素总量，保证 60fps
+  const MAXPX = 3840 * 2160 * 0.6;
+  if (w * h > MAXPX) {
+    const k = Math.sqrt(MAXPX / (w * h));
+    w = Math.round(w * k); h = Math.round(h * k);
+  }
+  glCanvas.width = w;  glCanvas.height = h;
+  uiCanvas.width = w;  uiCanvas.height = h;
+
+  const portrait = w / h < 1.0;
+  const s = portrait ? Math.max(w / VW, h / VH) : Math.min(w / VW, h / VH);
+  view.portrait = portrait;
+  view.s = s;
+  view.sx = (w - VW * s) / 2;
+  view.sy = (h - VH * s) / 2;
+  view.visL = -view.sx / s;
+  view.visR = view.visL + w / s;
+  // NDC 的 x/y 各自归一化到 800 / 450，宽高比不同时必须分开缩放，否则会拉扁
+  view.scaleX = (s * VW) / w;
+  view.scaleY = (s * VH) / h;
+  view.ox = (2 * view.sx) / w + view.scaleX - 1;
+  view.oy = 1 - (2 * view.sy) / h - view.scaleY;
+  snowL = view.visL;
+  snowR = view.visR;
+
+  if (useGL && gl) gl.viewport(0, 0, w, h);
+}
+
+/* ---------------- 交互 ---------------- */
+let dragging = false, lastX = 0, lastY = 0, moved = 0;
+
+stage.addEventListener("pointerdown", (e) => {
+  dragging = true; moved = 0;
+  lastX = e.clientX; lastY = e.clientY;
+  stage.classList.add("dragging");
+  stage.setPointerCapture(e.pointerId);
+});
+stage.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX;
+  lastX = e.clientX; lastY = e.clientY;
+  moved += Math.abs(dx);
+  angle -= dx * 0.006;
+});
+function endDrag(e) {
+  if (!dragging) return;
+  dragging = false;
+  stage.classList.remove("dragging");
+  try { stage.releasePointerCapture(e.pointerId); } catch (_) {}
+}
+stage.addEventListener("pointerup", endDrag);
+stage.addEventListener("pointercancel", endDrag);
+
+stage.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  zoom *= Math.exp(-e.deltaY * 0.0012);
+  zoom = Math.max(0.55, Math.min(2.8, zoom));
+}, { passive: false });
+
+window.addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase();
+  if (e.code === "Space") { e.preventDefault(); paused = !paused; }
+  else if (k === "f") {
+    if (!document.fullscreenElement) stage.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  }
+  else if (k === "h") showText = !showText;
+  else if (k === "g") glowMode = !glowMode;
+});
+
+/* 提示条淡出 */
+const hint = document.getElementById("hint");
+setTimeout(() => hint.classList.add("gone"), 7000);
+
+/* ---------------- 启动 ---------------- */
+if (!initGL()) {
+  if (!init2D()) {
+    document.getElementById("nogl").style.display = "flex";
+    hint.style.display = "none";
+  }
+}
+resize();
+if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
+window.addEventListener("resize", resize);
+window.addEventListener("orientationchange", () => setTimeout(resize, 120));
+
+let last = performance.now();
+function frame(now) {
+  let dt = (now - last) / 1000;
+  last = now;
+  if (!(dt > 0)) dt = 0.016;
+  dt = Math.min(dt, 0.1);
+
+  if (!paused) {
+    // 原版每帧角度 +0.0045（按 60fps 计），这里换算成与帧率无关
+    angle += 0.0045 * Math.min(dt * 60, 3);
+    updateSnow(dt);
+  }
+
+  if (useGL) drawGL(); else if (gl2d) render2D(angle);
+  drawUI();
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* 暴露一点点调试接口，方便截图/嵌入 */
+window.__tree = {
+  set angle(v) { angle = v; }, get angle() { return angle; },
+  get angleValue() { return angle; },
+  set zoom(v) { zoom = v; }, get zoom() { return zoom; },
+  set paused(v) { paused = v; }, get paused() { return paused; },
+  set glow(v) { glowMode = v; }, get glow() { return glowMode; },
+  set text(v) { showText = v; }, get text() { return showText; },
+  get points() { return pCount; },
+  get renderer() { return useGL ? "webgl" : "canvas2d"; }
+};
+</script>
+</body>
+</html>
