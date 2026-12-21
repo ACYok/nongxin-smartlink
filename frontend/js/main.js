@@ -4,19 +4,15 @@
    ═════════════════════════════════════════════ */
 
 import {
-    ALERT_POLL_MS,
     COMMAND_POLL_LIMIT_MS,
     COMMAND_POLL_MS,
     GAUGE_C,
     GAUGE_R,
     METRICS,
-    REPORT_METRICS,
-    SEEN_ALERTS_KEY,
     TOKEN_STORAGE_KEY,
 } from "./config.js";
 import { state } from "./state.js";
 import {
-    formatDuration,
     getRangeLabel,
     has,
     isPercentRange,
@@ -54,6 +50,17 @@ import {
     toggleGranularityMenu,
     updateGranularityLabel,
 } from "./trend.js";
+import {
+    applyAlertHistory,
+    closeAlertBanner,
+    hideAlertBanner,
+    markAlertsSeen,
+    refreshAlertHistory,
+    renderActiveAlerts,
+    startAlertPoll,
+} from "./alerts.js";
+import { refreshReport, setupReport } from "./report.js";
+import { initConfigTabs } from "./config-page.js";
 
 /* 外壳（顶栏 / 侧栏 / 弹窗）事件只绑定一次 */
 let shellBound = false;
@@ -345,33 +352,6 @@ function bindContentEvents() {
 }
 
 /* 配置区二级标签：阈值配置 / 设备档案 */
-function initConfigTabs() {
-    const panels = document.querySelectorAll(".config-panel");
-    if (!panels.length) return;
-
-    const activate = (name, updateUrl) => {
-        panels.forEach((panel) => {
-            panel.hidden = panel.id !== `tab-${name}`;
-        });
-        /* 同步左侧栏子菜单的高亮 */
-        document.querySelectorAll("[data-tab-link]").forEach((link) => {
-            link.classList.toggle("is-active", link.dataset.tabLink === name);
-        });
-        if (updateUrl) {
-            window.history.replaceState(null, "", `config.html?tab=${name}`);
-        }
-    };
-
-    document.querySelectorAll("[data-tab-link]").forEach((link) => {
-        link.addEventListener("click", (event) => {
-            event.preventDefault();
-            activate(link.dataset.tabLink, true);
-        });
-    });
-
-    const params = new URLSearchParams(window.location.search);
-    activate(params.get("tab") === "device" ? "device" : "threshold", false);
-}
 
 
 
@@ -492,15 +472,6 @@ async function refreshDashboard({ silent = false } = {}) {
     if (alertHistory.ok) applyAlertHistory(alertHistory.payload.data || []);
 }
 
-async function refreshAlertHistory() {
-    if (!state.selectedDeviceId) return;
-    const result = await apiGet("/alerts", {
-        device_id: state.selectedDeviceId,
-        limit: 10,
-        status: state.alertStatusFilter,
-    });
-    if (result.ok) applyAlertHistory(result.payload.data || []);
-}
 
 /* ── 渲染：连接状态 / 横幅 ─────────────────── */
 
@@ -902,108 +873,15 @@ function applyHistory(rows) {
 
 /* ── 渲染：告警 ───────────────────────────── */
 
-function renderActiveAlerts(alerts) {
-    const container = document.getElementById("alert-list");
-    if (!container) return;
-    if (!alerts.length) {
-        container.innerHTML = '<div class="empty-state">暂无告警，作物生长状态良好</div>';
-        return;
-    }
 
-    const meta = Object.fromEntries(METRICS.map((metric) => [metric.key, metric]));
-    container.innerHTML = alerts.map((alert) => {
-        const metric = meta[alert.metric];
-        return `
-            <article class="alert-item">
-                <strong>${alert.message}</strong>
-                <span>当前值: ${alert.current}${metric?.unit || ""} ／ 阈值: ${alert.direction === "low" ? "低于" : "高于"} ${alert.threshold}${metric?.unit || ""}</span>
-            </article>
-        `;
-    }).join("");
-}
-
-function applyAlertHistory(rows) {
-    const container = document.getElementById("alert-history-list");
-    if (!container) return;
-    if (!rows.length) {
-        container.innerHTML = '<div class="empty-state">暂无告警事件</div>';
-        return;
-    }
-
-    const meta = Object.fromEntries(METRICS.map((metric) => [metric.key, metric]));
-    container.innerHTML = rows.map((item) => {
-        const metric = meta[item.metric] || { unit: "" };
-        const tag = item.status === "active"
-            ? '<span class="status-tag active">进行中</span>'
-            : '<span class="status-tag resolved">已恢复</span>';
-        return `
-            <article class="history-item">
-                <div class="row">
-                    <strong>${item.message}</strong>
-                    ${tag}
-                </div>
-                <div class="row"><span>当前值 / 阈值</span><span>${item.current_value}${metric.unit} / ${item.threshold_value}${metric.unit}（${item.direction === "low" ? "低于" : "高于"}）</span></div>
-                <div class="row"><span>开始时间</span><span>${item.started_at || "--"}</span></div>
-                <div class="row"><span>结束时间</span><span>${item.resolved_at || "未恢复"}</span></div>
-                <div class="row"><span>持续时长</span><span>${formatDuration(item.duration_seconds)}</span></div>
-            </article>
-        `;
-    }).join("");
-}
 
 /* ── 告警主动提醒 ─────────────────────────── */
 
-function startAlertPoll() {
-    if (state.alertPollTimer) return;
-    pollAlerts();
-    state.alertPollTimer = window.setInterval(pollAlerts, ALERT_POLL_MS);
-}
 
-async function pollAlerts() {
-    const result = await apiGet("/alerts", { status: "active", limit: 200 });
-    if (!result.ok) return;
 
-    const rows = result.payload.data || [];
 
-    if (!state.alertSeenInitialized) {
-        markAlertsSeen(rows);
-        state.alertSeenInitialized = true;
-        hideAlertBanner();
-        updateAlertUnread(rows);
-        return;
-    }
 
-    const unseen = rows.filter((row) => !state.seenAlertIds.has(row.id));
-    if (unseen.length) showAlertBanner(unseen);
-    updateAlertUnread(rows);
-}
 
-function showAlertBanner(unseen) {
-    state.pendingAlerts = unseen;
-    document.getElementById("alert-banner-detail").textContent =
-        `${unseen[0].message}${unseen.length > 1 ? `（共 ${unseen.length} 条）` : ""}`;
-    document.getElementById("alert-banner").hidden = false;
-}
-
-function hideAlertBanner() {
-    document.getElementById("alert-banner").hidden = true;
-}
-
-function updateAlertUnread(rows) {
-    const unseen = rows.filter((row) => !state.seenAlertIds.has(row.id));
-    const badge = document.getElementById("alert-unread-count");
-    if (!badge) return;
-    badge.textContent = String(unseen.length);
-    badge.hidden = unseen.length === 0;
-}
-
-function markAlertsSeen(rows) {
-    rows.forEach((row) => state.seenAlertIds.add(row.id));
-    const ids = Array.from(state.seenAlertIds).slice(-500);
-    state.seenAlertIds = new Set(ids);
-    localStorage.setItem(SEEN_ALERTS_KEY, JSON.stringify(ids));
-    updateAlertUnread(rows);
-}
 
 async function viewAlertsFromBanner() {
     const alerts = state.pendingAlerts || [];
@@ -1018,11 +896,6 @@ async function viewAlertsFromBanner() {
     navigateTo("alert.html");
 }
 
-function closeAlertBanner() {
-    markAlertsSeen(state.pendingAlerts || []);
-    state.pendingAlerts = [];
-    hideAlertBanner();
-}
 
 /* ── 渲染：阈值历史 / 设备档案 ─────────────── */
 
@@ -1168,136 +1041,11 @@ async function updateDeviceProfile() {
 
 /* ── 数据报表 ─────────────────────────────── */
 
-function setupReport() {
-    if (!has("report-table")) return;
-    setReportRangeDefaults();
-    document.querySelectorAll("#report-granularity .chip").forEach((chip) => {
-        chip.addEventListener("click", () => {
-            state.reportGranularity = chip.dataset.granularity;
-            document.querySelectorAll("#report-granularity .chip").forEach((item) => {
-                item.classList.toggle("is-active", item === chip);
-            });
-            setReportRangeDefaults();
-            refreshReport();
-        });
-    });
-    document.getElementById("report-refresh").addEventListener("click", refreshReport);
-    document.getElementById("report-export").addEventListener("click", exportReportCsv);
-}
 
-function toDateInput(date) {
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
 
-function setReportRangeDefaults() {
-    if (!has("report-start")) return;
-    const now = new Date();
-    let start;
-    if (state.reportGranularity === "month") {
-        start = new Date(now.getFullYear(), now.getMonth() - 5, 1);
-    } else {
-        start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
-    }
-    document.getElementById("report-start").value = toDateInput(start);
-    document.getElementById("report-end").value = toDateInput(now);
-}
 
-async function refreshReport() {
-    if (!has("report-start")) return;
-    if (!state.selectedDeviceId) {
-        applyReport([]);
-        return;
-    }
-    const start = document.getElementById("report-start").value;
-    const end = document.getElementById("report-end").value;
-    if (!start || !end) return;
 
-    const result = await apiGet("/report/summary", {
-        device_id: state.selectedDeviceId,
-        granularity: state.reportGranularity,
-        start_time: `${start} 00:00:00`,
-        end_time: `${end} 23:59:59`,
-    });
-    if (!result.ok) {
-        showToast(result.msg, "error");
-        return;
-    }
-    state.reportRows = result.payload.data?.rows || [];
-    applyReport(state.reportRows);
-}
 
-function applyReport(rows) {
-    const table = document.getElementById("report-table");
-    if (!table) return;
-    const head = table.querySelector("thead");
-    const body = table.querySelector("tbody");
-
-    head.innerHTML = `
-        <tr>
-            <th rowspan="2">周期</th>
-            <th rowspan="2">样本数</th>
-            ${REPORT_METRICS.map((metric) => `<th colspan="3">${metric.label} (${metric.unit})</th>`).join("")}
-            <th rowspan="2">告警次数</th>
-        </tr>
-        <tr>${REPORT_METRICS.map(() => "<th>均值</th><th>最小</th><th>最大</th>").join("")}</tr>
-    `;
-
-    if (!rows.length) {
-        body.innerHTML = `<tr><td colspan="${2 + REPORT_METRICS.length * 3 + 1}" class="empty-state">当前范围暂无数据</td></tr>`;
-        return;
-    }
-
-    body.innerHTML = rows.map((row) => {
-        const cells = REPORT_METRICS.map((metric) => {
-            const value = row[metric.key];
-            if (!value) return "<td>--</td><td>--</td><td>--</td>";
-            return `<td>${value.avg}</td><td>${value.min}</td><td>${value.max}</td>`;
-        }).join("");
-        return `<tr><td>${row.period}</td><td>${row.sample_count}</td>${cells}<td>${row.alert_count}</td></tr>`;
-    }).join("");
-}
-
-function exportReportCsv() {
-    if (!state.reportRows.length) {
-        showToast("当前没有可导出的报表数据", "error");
-        return;
-    }
-
-    const headers = ["周期", "样本数"];
-    REPORT_METRICS.forEach((metric) => {
-        headers.push(
-            `${metric.label}均值(${metric.unit})`,
-            `${metric.label}最小(${metric.unit})`,
-            `${metric.label}最大(${metric.unit})`,
-        );
-    });
-    headers.push("告警次数");
-
-    const lines = [headers.join(",")];
-    state.reportRows.forEach((row) => {
-        const cells = [row.period, row.sample_count];
-        REPORT_METRICS.forEach((metric) => {
-            const value = row[metric.key];
-            cells.push(value ? value.avg : "", value ? value.min : "", value ? value.max : "");
-        });
-        cells.push(row.alert_count);
-        lines.push(cells.join(","));
-    });
-
-    const blob = new Blob([`﻿${lines.join("\n")}`], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    const start = document.getElementById("report-start").value;
-    const end = document.getElementById("report-end").value;
-    anchor.href = url;
-    anchor.download = `report-${state.selectedDeviceId || "device"}-${state.reportGranularity}-${start}_${end}.csv`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-    URL.revokeObjectURL(url);
-    showToast("报表已导出");
-}
 
 /* ── 自动刷新 / 时钟 / 工具 ────────────────── */
 
