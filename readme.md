@@ -70,8 +70,7 @@ nongxin-smartlink/
 │   ├── nzxl/nzxl.ino         #   旧设备固件（Arduino IDE 工程，保留兼容）
 │   └── bangbangargo/         #   新设备固件（PlatformIO 工程）
 ├── database/
-│   ├── agri_iot.sql          #   建表语句 + 示例数据快照
-│   └── migrations/           #   v1.0.1.sql / v1.0.2.sql（已有库升级脚本）
+│   └── agri_iot.sql          #   建表语句 + 示例数据快照
 └── docs/                     # 需求、设计与实施文档
 ```
 
@@ -82,18 +81,12 @@ nongxin-smartlink/
 ### 1. 准备数据库
 
 ```bash
-# 创建数据库（如已通过 SQL 文件导入可跳过）
+# 创建数据库
 mysql -u root -p -e "CREATE DATABASE agri_iot CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 
-# 导入表结构与示例数据（全新环境）
+# 导入表结构与示例数据
 mysql -u root -p agri_iot < database/agri_iot.sql
-
-# 已有数据库升级：按顺序执行迁移（每个脚本只执行一次）
-mysql -u root -p agri_iot < database/migrations/v1.0.1.sql
-mysql -u root -p agri_iot < database/migrations/v1.0.2.sql
 ```
-
-> `db.create_all()` 只会补齐缺失的表，**不会给已有表加列**。从旧版本升级必须先执行 `v1.0.2.sql`，否则上传会因缺少 `co2_ppm` 等新列而失败。
 
 ### 2. 启动后端
 
@@ -212,7 +205,7 @@ pio run -d hardware/bangbangargo -t upload
 - 光照强度 ≤ `brightness_min`（补光下限）；
 - CO₂ 浓度 > `co2_max`（仅上限告警；`co2_ppm` 为 `null` 时跳过，并解除已有 CO₂ 告警）。
 
-阈值每次更新都新增一条记录（而非覆盖），保留完整变更历史供前端「阈值变更历史」面板展示。旧库升级需执行 `database/migrations/v1.0.2.sql`；新增列的默认值由迁移回填，序列化层也会对 `null` 兜底。
+阈值每次更新都新增一条记录（而非覆盖），保留完整变更历史供前端「阈值变更历史」面板展示；序列化层对新增列 `null` 值兜底。
 
 ### 下行指令
 

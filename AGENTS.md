@@ -94,7 +94,7 @@ docs: 补充 Git 提交规范
 
 蓝图只做路由编排（取参 → 调 utils → 序列化返回），业务逻辑都下沉到 `utils/`。所有接口统一返回 `{"status": "success"|"error", "msg"|"data": ...}` 结构。
 
-`sensor_data.co2_ppm` 允许为 `NULL`（JW01 预热或离线时无有效读数），聚合、告警与序列化都必须容忍空值。`thresholds` 在原有五项之外新增 `co2_min` / `co2_max` / `brightness_max` / `pump_max_run_seconds` / `pump_cooldown_seconds`；旧库需执行迁移脚本回填默认值。
+`sensor_data.co2_ppm` 允许为 `NULL`（JW01 预热或离线时无有效读数），聚合、告警与序列化都必须容忍空值。`thresholds` 在原有五项之外新增 `co2_min` / `co2_max` / `brightness_max` / `pump_max_run_seconds` / `pump_cooldown_seconds`。
 
 ## 关键机制（跨文件才能看全）
 
@@ -128,7 +128,6 @@ docs: 补充 Git 提交规范
 - `POST /api/device/control` 是管理员写操作；`set_light` 的手动模式前置校验只对没有 `led_mode` 的旧设备保留；离线时返回 409。
 - 报表走 `GET /api/report/summary`，按服务器本地自然日/自然月分桶；CSV 由前端生成（UTF-8 BOM）。
 - 页内告警提醒纯前端：10 秒轮询 `/api/alerts?status=active`，已读 id 存 `localStorage` 的 `agri_iot_seen_alert_ids`。
-- 迁移脚本在 `database/migrations/v1.0.1.sql` 与 `v1.0.2.sql`；`db.create_all()` 不会给已有表加列，升级已有库必须执行迁移。
 
 ## 前端要点
 
