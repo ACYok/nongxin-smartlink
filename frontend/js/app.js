@@ -57,8 +57,6 @@ let shellBound = false;
 
 /* ── 启动 ─────────────────────────────────── */
 
-
-
 async function boot() {
     renderShell();
     if (!requireSession()) return;
@@ -99,8 +97,6 @@ function initPageModules() {
     if (state.page === "report") setupReport();
     if (state.page === "config") initConfigTabs();
 }
-
-/* 趋势页网格：五个指标格 + 图例，节点供后续任务使用 */
 
 /* ══════════ 侧栏导航：只替换内容区，顶栏与侧栏保持不变 ══════════ */
 
@@ -159,12 +155,6 @@ async function navigateTo(url, { push = true } = {}) {
     await refreshDashboard();
     if (state.page === "report") await refreshReport();
 }
-
-
-/* ECharts 按需加载：从其他页面切入历史趋势时才会用到 */
-
-/* ── 构建 DOM ─────────────────────────────── */
-
 
 /* ── 事件绑定 ─────────────────────────────── */
 
@@ -317,65 +307,7 @@ function bindContentEvents() {
 
 }
 
-/* 配置区二级标签：阈值配置 / 设备档案 */
-
-
-
-/* ── 数据加载 ─────────────────────────────── */
-
-
-
-
-
-/* ── 渲染：连接状态 / 横幅 ─────────────────── */
-
-
-
-
-
-
-
-
-
-
-
-
-
-/* ── 渲染：实时指标 ────────────────────────── */
-
-
-
-
-
-
-/* ── 渲染：迷你趋势线 ──────────────────────── */
-
-
-/* ── 渲染：历史趋势五图网格 ────────────────── */
-
-
-
-
-
-
-
-
-
-
-
-
-/* ── 渲染：告警 ───────────────────────────── */
-
-
-
-/* ── 告警主动提醒 ─────────────────────────── */
-
-
-
-
-
-
-
+/* 告警横幅「查看」：必要时切换设备、标记已读并跳转到告警页 */
 async function viewAlertsFromBanner() {
     const alerts = state.pendingAlerts || [];
     if (alerts.length && alerts[0].device_id && alerts[0].device_id !== state.selectedDeviceId) {
@@ -388,51 +320,3 @@ async function viewAlertsFromBanner() {
     hideAlertBanner();
     navigateTo("alert.html");
 }
-
-
-/* ── 渲染：阈值历史 / 设备档案 ─────────────── */
-
-
-
-/* ── 写操作 ───────────────────────────────── */
-
-
-
-/* ── CSV 导出 ─────────────────────────────── */
-
-
-/* ── 数据报表 ─────────────────────────────── */
-
-
-
-
-
-
-
-/* ── 自动刷新 / 时钟 / 工具 ────────────────── */
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
