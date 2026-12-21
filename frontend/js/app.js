@@ -93,9 +93,83 @@ boot();
 /* 按当前页面初始化内容区组件 */
 function initPageModules() {
     if (state.page === "main") buildMetricCards();
+    if (state.page === "park") initParkPage();
     if (state.page === "trend") initTrendPage();
     if (state.page === "report") setupReport();
     if (state.page === "config") initConfigTabs();
+}
+
+/* ── 园区三维沙盘：Three.js 与场景脚本按需加载 ── */
+
+const THREE_CDN = [
+    "https://cdn.jsdelivr.net/npm/three@0.137.0/build/three.min.js",
+    "https://unpkg.com/three@0.137.0/build/three.min.js",
+];
+const ORBIT_CDN = [
+    "https://cdn.jsdelivr.net/npm/three@0.137.0/examples/js/controls/OrbitControls.js",
+    "https://unpkg.com/three@0.137.0/examples/js/controls/OrbitControls.js",
+];
+let parkLoading = null;
+
+function loadScript(src) {
+    return new Promise((resolve, reject) => {
+        if (document.querySelector(`script[data-src="${src}"]`)) {
+            resolve();
+            return;
+        }
+        const script = document.createElement("script");
+        script.src = src;
+        script.dataset.src = src;
+        script.onload = () => resolve();
+        script.onerror = () => {
+            script.remove();
+            reject(new Error(`加载失败：${src}`));
+        };
+        document.body.appendChild(script);
+    });
+}
+
+async function loadFirstAvailable(sources) {
+    let lastError = null;
+    for (const src of sources) {
+        try {
+            await loadScript(src);
+            return;
+        } catch (error) {
+            lastError = error;
+        }
+    }
+    throw lastError || new Error("脚本加载失败");
+}
+
+function initParkPage() {
+    const host = document.getElementById("park-3d");
+    if (!host) return;
+
+    if (window.ParkScene && window.ParkScene.isActive()) {
+        window.ParkScene.resize();
+        return;
+    }
+
+    if (!parkLoading) {
+        parkLoading = (async () => {
+            if (!window.THREE) await loadFirstAvailable(THREE_CDN);
+            if (!window.THREE.OrbitControls) await loadFirstAvailable(ORBIT_CDN);
+            if (!window.ParkScene) await loadScript("../js/park.js?v=1");
+        })().catch((error) => {
+            parkLoading = null;
+            throw error;
+        });
+    }
+
+    parkLoading
+        .then(() => {
+            const target = document.getElementById("park-3d");
+            if (target && window.ParkScene) window.ParkScene.mount(target);
+        })
+        .catch(() => {
+            host.innerHTML = '<p class="park-fallback">三维组件加载失败，请检查网络后重试。</p>';
+        });
 }
 
 /* ══════════ 侧栏导航：只替换内容区，顶栏与侧栏保持不变 ══════════ */
@@ -137,8 +211,9 @@ async function navigateTo(url, { push = true } = {}) {
         return;
     }
 
-    /* 图表实例绑定在旧 DOM 上，切换前先销毁 */
+    /* 图表与三维场景绑定在旧 DOM 上，切换前先销毁 */
     disposeTrendCharts();
+    if (window.ParkScene && window.ParkScene.isActive()) window.ParkScene.unmount();
 
     currentSection.replaceWith(document.importNode(nextSection, true));
     state.page = doc.body.dataset.page || "main";

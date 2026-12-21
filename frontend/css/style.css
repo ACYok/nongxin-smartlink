@@ -1179,3 +1179,285 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.7; }
 body[data-page]:not(.is-shell-ready) > .view-section {
     visibility: hidden;
 }
+
+/* ═════════════════════════════════════════════
+   园区三维沙盘
+   ═════════════════════════════════════════════ */
+
+.park-stage { display: grid; gap: 16px; }
+
+.park-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.park-head h2 { margin: 6px 0 0; font-size: 24px; }
+
+.park-legend {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 8px 14px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel);
+    color: var(--text-soft);
+    font-size: 12px;
+}
+
+.park-legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+.legend-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-faint);
+}
+
+.legend-dot.is-live { background: var(--accent); box-shadow: 0 0 8px rgba(143, 227, 136, 0.7); }
+.legend-dot.is-warn { background: var(--danger); box-shadow: 0 0 8px rgba(255, 109, 94, 0.7); }
+.legend-dot.is-idle { background: var(--text-faint); }
+
+.park-canvas-wrap {
+    position: relative;
+    height: clamp(440px, 64vh, 660px);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: #070d0a;
+    box-shadow: var(--shadow);
+}
+
+.park-canvas { position: absolute; inset: 0; }
+.park-canvas canvas { display: block; width: 100%; height: 100%; }
+
+.park-hud {
+    position: absolute;
+    top: 18px;
+    left: 18px;
+    min-width: 176px;
+    padding: 12px 16px;
+    border: 1px solid var(--line-strong);
+    border-radius: 14px;
+    background: rgba(9, 16, 12, 0.8);
+    backdrop-filter: blur(8px);
+    color: var(--text-soft);
+    font-size: 12.5px;
+    pointer-events: none;
+}
+
+.park-hud-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    color: var(--text);
+    font-size: 14px;
+}
+
+.park-hud-body {
+    display: grid;
+    gap: 4px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+}
+
+.park-tip {
+    position: absolute;
+    right: 16px;
+    bottom: 14px;
+    color: rgba(200, 226, 210, 0.45);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    pointer-events: none;
+}
+
+/* 灌溉开关 */
+.park-switches {
+    position: absolute;
+    top: 18px;
+    right: 18px;
+    display: grid;
+    gap: 8px;
+    width: 168px;
+}
+
+.park-switch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: rgba(9, 16, 12, 0.8);
+    color: var(--text-soft);
+    font-family: var(--sans);
+    font-size: 12px;
+    cursor: pointer;
+    transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+    backdrop-filter: blur(8px);
+}
+
+.park-switch:hover { border-color: var(--line-strong); color: var(--text); }
+
+.park-switch-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-faint);
+    flex: none;
+}
+
+.park-switch-label { flex: 1; text-align: left; }
+
+.park-switch-state {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-faint);
+}
+
+.park-switch.is-on { border-color: rgba(143, 227, 136, 0.4); color: var(--text); }
+.park-switch.is-on .park-switch-dot {
+    background: var(--accent);
+    box-shadow: 0 0 8px rgba(143, 227, 136, 0.8);
+}
+.park-switch.is-on .park-switch-state { color: var(--accent); }
+
+.park-switch.is-dry { border-color: rgba(255, 182, 72, 0.45); }
+.park-switch.is-dry .park-switch-dot { background: var(--amber); box-shadow: 0 0 8px rgba(255, 182, 72, 0.7); }
+
+@media (max-width: 900px) {
+    .park-switches { width: 140px; }
+    .park-switch { font-size: 11px; padding: 7px 8px; }
+}
+
+/* 目标温度控制 */
+.park-thermo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--panel);
+}
+
+.park-thermo-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--text-soft);
+    font-size: 12.5px;
+}
+
+.park-thermo-head strong {
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 20px;
+}
+
+.park-thermo-head em {
+    margin-left: 3px;
+    color: var(--text-faint);
+    font-size: 11px;
+    font-style: normal;
+}
+
+.park-thermo-mode {
+    padding: 2px 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    color: var(--text-faint);
+    font-size: 11px;
+    font-style: normal;
+}
+
+.park-thermo-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--text-faint);
+    font-family: var(--mono);
+    font-size: 12px;
+}
+
+.park-thermo-row button {
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--accent-dim);
+    color: var(--accent);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 0.2s ease;
+}
+
+.park-thermo-row button:hover { background: rgba(143, 227, 136, 0.24); }
+
+.park-fallback {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    margin: 0;
+    color: var(--text-faint);
+    font-size: 13px;
+}
+
+.park-metrics {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.park-metric {
+    display: grid;
+    gap: 6px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--panel);
+}
+
+.park-metric.is-warn {
+    border-color: rgba(255, 109, 94, 0.45);
+    background: rgba(255, 109, 94, 0.08);
+}
+
+.park-metric-label { color: var(--text-soft); font-size: 12px; }
+
+.park-metric-value {
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 21px;
+}
+
+.park-metric-value em {
+    margin-left: 4px;
+    color: var(--text-faint);
+    font-size: 11px;
+    font-style: normal;
+}
+
+.park-metric.is-warn .park-metric-value { color: var(--danger); }
+
+.park-metric-state { color: var(--text-faint); font-size: 11px; font-style: normal; }
+.park-metric.is-warn .park-metric-state { color: var(--danger); }
+
+@media (max-width: 1180px) {
+    .park-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 720px) {
+    .park-canvas-wrap { height: 380px; }
+    .park-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .park-legend { display: none; }
+}
+
