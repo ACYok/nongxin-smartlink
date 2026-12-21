@@ -2,12 +2,15 @@
    农芯智联 · 配置区二级标签（阈值配置 / 设备档案）
    ═════════════════════════════════════════════ */
 
-/* 配置区二级标签：阈值配置 / 设备档案 */
+/* 侧栏子菜单链接由公共外壳持有、局部切换时不会重建，只绑定一次 */
+let tabLinksBound = false;
+let activateTab = null;
+
 export function initConfigTabs() {
     const panels = document.querySelectorAll(".config-panel");
     if (!panels.length) return;
 
-    const activate = (name, updateUrl) => {
+    activateTab = (name, updateUrl) => {
         panels.forEach((panel) => {
             panel.hidden = panel.id !== `tab-${name}`;
         });
@@ -20,13 +23,16 @@ export function initConfigTabs() {
         }
     };
 
-    document.querySelectorAll("[data-tab-link]").forEach((link) => {
-        link.addEventListener("click", (event) => {
-            event.preventDefault();
-            activate(link.dataset.tabLink, true);
+    if (!tabLinksBound) {
+        tabLinksBound = true;
+        document.querySelectorAll("[data-tab-link]").forEach((link) => {
+            link.addEventListener("click", (event) => {
+                event.preventDefault();
+                activateTab(link.dataset.tabLink, true);
+            });
         });
-    });
+    }
 
     const params = new URLSearchParams(window.location.search);
-    activate(params.get("tab") === "device" ? "device" : "threshold", false);
+    activateTab(params.get("tab") === "device" ? "device" : "threshold", false);
 }
