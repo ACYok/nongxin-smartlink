@@ -1174,3 +1174,8 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.7; }
     .side-nav-item { padding: 10px 4px; }
 }
 
+
+/* 公共外壳注入完成前隐藏内容区，避免无外壳闪烁 */
+body[data-page]:not(.is-shell-ready) > .view-section {
+    visibility: hidden;
+}

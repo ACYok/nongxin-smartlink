@@ -27,36 +27,25 @@ import {
     showToast,
 } from "./ui.js";
 import { apiGet, apiSend } from "./api.js";
+import {
+    initSideNav,
+    logout,
+    renderShell,
+    requireSession,
+    restoreAdminToken,
+    startClock,
+    updateSideNavState,
+} from "./shell.js";
 
 /* 外壳（顶栏 / 侧栏 / 弹窗）事件只绑定一次 */
 let shellBound = false;
 
 /* ── 启动 ─────────────────────────────────── */
 
-/* 登录门控：未登录跳转登录页；已登录则显示用户名并提供退出 */
-function requireSession() {
-    const raw = localStorage.getItem("agri_iot_session");
-    if (!raw || !localStorage.getItem("agri_iot_auth_token")) {
-        window.location.replace("login.html");
-        return false;
-    }
-    try {
-        const session = JSON.parse(raw);
-        document.getElementById("user-name").textContent = session.username || "--";
-    } catch {
-        window.location.replace("login.html");
-        return false;
-    }
-    return true;
-}
 
-function logout() {
-    localStorage.removeItem("agri_iot_session");
-    localStorage.removeItem("agri_iot_auth_token");
-    window.location.replace("login.html");
-}
 
 window.addEventListener("load", async () => {
+    renderShell();
     if (!requireSession()) return;
 
     bindEvents();
@@ -183,28 +172,6 @@ async function navigateTo(url, { push = true } = {}) {
     if (state.page === "report") await refreshReport();
 }
 
-/* 同步侧栏高亮与配置区展开状态 */
-function updateSideNavState(url) {
-    const file = url.split("?")[0].split("/").pop();
-
-    document.querySelectorAll(".side-nav-item[href], .side-nav-subitem").forEach((item) => {
-        const target = (item.getAttribute("href") || "").split("?")[0];
-        item.classList.toggle("is-active", target === file);
-    });
-
-    const toggle = document.querySelector(".side-nav-toggle");
-    const sub = document.getElementById("config-sub");
-    const isConfig = file === "config.html";
-
-    if (toggle) {
-        toggle.classList.toggle("is-active", isConfig);
-        if (isConfig) {
-            toggle.classList.add("is-open");
-            toggle.setAttribute("aria-expanded", "true");
-        }
-    }
-    if (sub && isConfig) sub.hidden = false;
-}
 
 /* ECharts 按需加载：从其他页面切入历史趋势时才会用到 */
 function ensureEcharts(callback) {
@@ -451,28 +418,7 @@ function initConfigTabs() {
     activate(params.get("tab") === "device" ? "device" : "threshold", false);
 }
 
-/* 左侧栏「配置区」：点击展开 / 收起子菜单 */
-function initSideNav() {
-    document.querySelectorAll(".side-nav-toggle").forEach((toggle) => {
-        const sub = document.getElementById(toggle.dataset.target);
-        if (!sub) return;
 
-        const sync = () => {
-            toggle.setAttribute("aria-expanded", String(!sub.hidden));
-            toggle.classList.toggle("is-open", !sub.hidden);
-        };
-        sync();
-
-        toggle.addEventListener("click", () => {
-            sub.hidden = !sub.hidden;
-            sync();
-        });
-    });
-}
-
-function restoreAdminToken() {
-    document.getElementById("admin-token").value = state.adminToken;
-}
 
 /* ── 数据加载 ─────────────────────────────── */
 
@@ -1634,17 +1580,6 @@ function restartProgress() {
     });
 }
 
-function startClock() {
-    const tick = () => {
-        const now = new Date();
-        const pad = (n) => String(n).padStart(2, "0");
-        document.getElementById("clock-time").textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-        document.getElementById("clock-date").textContent =
-            `${now.getFullYear()}年${pad(now.getMonth() + 1)}月${pad(now.getDate())}日 周${"日一二三四五六"[now.getDay()]}`;
-    };
-    tick();
-    window.setInterval(tick, 1000);
-}
 
 function renderEmptyDashboard() {
     state.device = null;
