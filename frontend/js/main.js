@@ -3,86 +3,33 @@
    前端逻辑：设备 / 实时指标 / 趋势图 / 告警 / 阈值
    ═════════════════════════════════════════════ */
 
-const BASE_URL = "http://127.0.0.1:5000/api";
-const TOKEN_STORAGE_KEY = "agri_iot_admin_token";
-const COMMAND_POLL_MS = 5000;
-const COMMAND_POLL_LIMIT_MS = 60000;
-const SEEN_ALERTS_KEY = "agri_iot_seen_alert_ids";
-const ALERT_POLL_MS = 10000;
-
-/* 指标元数据（与后端字段一致） */
-const METRICS = [
-    { key: "soil_humidity", label: "土壤湿度", color: "#6aa6ff", unit: "%", decimals: 1, axis: 0, gaugeMax: 100 },
-    { key: "env_temperature", label: "环境温度", color: "#ff7a66", unit: "°C", decimals: 1, axis: 1, gaugeMax: 50 },
-    { key: "env_humidity", label: "环境湿度", color: "#4fd8c4", unit: "%", decimals: 1, axis: 0, gaugeMax: 100 },
-    { key: "brightness", label: "光照强度", color: "#ffc357", unit: "%", decimals: 0, axis: 0, gaugeMax: 100 },
-    { key: "co2_ppm", label: "CO₂ 浓度", color: "#a58bff", unit: "ppm", decimals: 0, axis: 2, gaugeMax: 3000 },
-];
-
-const REPORT_METRICS = [
-    { key: "soil_humidity", label: "土壤湿度", unit: "%" },
-    { key: "env_temperature", label: "环境温度", unit: "°C" },
-    { key: "env_humidity", label: "环境湿度", unit: "%" },
-    { key: "brightness", label: "光照强度", unit: "%" },
-    { key: "co2_ppm", label: "CO₂ 浓度", unit: "ppm" },
-];
-
-const GAUGE_R = 40;
-const GAUGE_C = 2 * Math.PI * GAUGE_R;
-
-const TREND_PRESETS = { "24h": 24, "3d": 72, "7d": 168, "30d": 720 };
-const GRANULARITY_SHORT_LABELS = {
-    auto: "自动",
-    raw: "原始采样",
-    "1m": "每1分钟",
-    "10m": "每10分钟",
-    "1h": "每1小时",
-    "1d": "每1天",
-};
-
-/* 当前页面：由 <body data-page="..."> 指定，用于多页拆分后按页初始化 */
-/* 当前页面：由 <body data-page="..."> 指定；页面之间通过内容区局部切换 */
-let currentPage = document.body.dataset.page || "main";
+import {
+    ALERT_POLL_MS,
+    COMMAND_POLL_LIMIT_MS,
+    COMMAND_POLL_MS,
+    GAUGE_C,
+    GAUGE_R,
+    GRANULARITY_SHORT_LABELS,
+    METRICS,
+    REPORT_METRICS,
+    SEEN_ALERTS_KEY,
+    TOKEN_STORAGE_KEY,
+    TREND_PRESETS,
+} from "./config.js";
+import { state } from "./state.js";
+import {
+    formatDuration,
+    getRangeLabel,
+    has,
+    isPercentRange,
+    isPercentValue,
+    pad2,
+    showToast,
+} from "./ui.js";
+import { apiGet, apiSend } from "./api.js";
 
 /* 外壳（顶栏 / 侧栏 / 弹窗）事件只绑定一次 */
 let shellBound = false;
-
-/* 元素存在性判断，避免拆页后访问到其他页面才有的节点 */
-function has(id) {
-    return Boolean(document.getElementById(id));
-}
-
-const state = {
-    devices: [],
-    selectedDeviceId: "",
-    refreshIntervalMs: 5000,
-    historyHours: 24,
-    historyPreset: "3d",
-    historyLastPreset: "3d",
-    historyAtLatest: true,
-    historyGranularity: "auto",
-    historyStart: "",
-    historyEnd: "",
-    historyEffectiveGranularity: "auto",
-    historyRows: [],
-    historyRequestId: 0,
-    historyCharts: [],
-    threshold: null,
-    alertStatusFilter: "all",
-    refreshTimer: null,
-    toastTimer: null,
-    connection: "unknown",
-    device: null,
-    commandPollTimer: null,
-    commandPollStart: 0,
-    seenAlertIds: new Set(JSON.parse(localStorage.getItem(SEEN_ALERTS_KEY) || "[]")),
-    alertSeenInitialized: localStorage.getItem(SEEN_ALERTS_KEY) !== null,
-    pendingAlerts: [],
-    alertPollTimer: null,
-    reportGranularity: "day",
-    reportRows: [],
-    adminToken: localStorage.getItem(TOKEN_STORAGE_KEY) || "",
-};
 
 /* ── 启动 ─────────────────────────────────── */
 
@@ -121,7 +68,7 @@ window.addEventListener("load", async () => {
     try {
         await loadDevices();
         await refreshDashboard();
-        if (currentPage === "report") await refreshReport();
+        if (state.page === "report") await refreshReport();
     } catch (error) {
         console.error(error);
         showToast(error.message || "初始化失败，请检查后端服务", "error");
@@ -132,8 +79,8 @@ window.addEventListener("load", async () => {
 
 /* 按当前页面初始化内容区组件 */
 function initPageModules() {
-    if (currentPage === "main") buildMetricCards();
-    if (currentPage === "trend") {
+    if (state.page === "main") buildMetricCards();
+    if (state.page === "trend") {
         buildTrendGrid();
         bindTrendPointer();
         syncTrendControls();
@@ -146,8 +93,8 @@ function initPageModules() {
             renderTrendStats(state.historyRows);
         });
     }
-    if (currentPage === "report") setupReport();
-    if (currentPage === "config") initConfigTabs();
+    if (state.page === "report") setupReport();
+    if (state.page === "config") initConfigTabs();
 }
 
 /* 趋势页网格：五个指标格 + 图例，节点供后续任务使用 */
@@ -221,11 +168,11 @@ async function navigateTo(url, { push = true } = {}) {
     disposeTrendCharts();
 
     currentSection.replaceWith(document.importNode(nextSection, true));
-    currentPage = doc.body.dataset.page || "main";
-    document.body.dataset.page = currentPage;
+    state.page = doc.body.dataset.page || "main";
+    document.body.dataset.page = state.page;
     if (doc.title) document.title = doc.title;
 
-    if (push) window.history.pushState({ page: currentPage }, "", url);
+    if (push) window.history.pushState({ page: state.page }, "", url);
     updateSideNavState(url);
 
     bindContentEvents();
@@ -233,7 +180,7 @@ async function navigateTo(url, { push = true } = {}) {
 
     if (!state.selectedDeviceId) return;
     await refreshDashboard();
-    if (currentPage === "report") await refreshReport();
+    if (state.page === "report") await refreshReport();
 }
 
 /* 同步侧栏高亮与配置区展开状态 */
@@ -346,7 +293,7 @@ function bindShellEvents() {
     on("device-select", "change", async (event) => {
         state.selectedDeviceId = event.target.value;
         await refreshDashboard();
-        if (currentPage === "trend" && !state.historyAtLatest) {
+        if (state.page === "trend" && !state.historyAtLatest) {
             await refreshTrendHistory();
         }
         await refreshReport();
@@ -527,54 +474,6 @@ function restoreAdminToken() {
     document.getElementById("admin-token").value = state.adminToken;
 }
 
-/* ── 网络层（单个接口失败不影响整体） ────────── */
-
-function authHeaders(extra = {}) {
-    const headers = { ...extra };
-    if (state.adminToken) headers["X-Admin-Token"] = state.adminToken;
-    return headers;
-}
-
-function buildUrl(path, params = {}) {
-    const url = new URL(`${BASE_URL}${path}`);
-    Object.entries(params).forEach(([key, value]) => {
-        if (value !== undefined && value !== null && value !== "") {
-            url.searchParams.set(key, value);
-        }
-    });
-    return url.toString();
-}
-
-async function apiGet(path, params = {}) {
-    try {
-        const response = await fetch(buildUrl(path, params), { headers: authHeaders() });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok || payload.status !== "success") {
-            return { ok: false, status: response.status, msg: payload.msg || "请求失败" };
-        }
-        return { ok: true, payload };
-    } catch (error) {
-        return { ok: false, status: 0, msg: "无法连接后端服务" };
-    }
-}
-
-async function apiSend(path, method, body) {
-    try {
-        const response = await fetch(buildUrl(path), {
-            method,
-            headers: authHeaders({ "Content-Type": "application/json" }),
-            body: JSON.stringify(body),
-        });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok || payload.status !== "success") {
-            throw new Error(payload.msg || "请求失败");
-        }
-        return payload;
-    } catch (error) {
-        throw new Error(error.message || "网络错误");
-    }
-}
-
 /* ── 数据加载 ─────────────────────────────── */
 
 async function loadDevices() {
@@ -631,7 +530,7 @@ async function refreshDashboard({ silent = false } = {}) {
     }
 
     const params = { device_id: state.selectedDeviceId };
-    const trendPage = currentPage === "trend";
+    const trendPage = state.page === "trend";
     let historyParams = null;
 
     if (trendPage) {
@@ -1268,7 +1167,7 @@ function thresholdLines(metric) {
 
 function applyHistory(rows) {
     state.historyRows = rows;
-    if (currentPage === "trend") {
+    if (state.page === "trend") {
         updateTrendCells(rows);
         renderTrendCharts();
         renderTrendStats(rows);
@@ -1778,26 +1677,6 @@ function renderEmptyDashboard() {
     applyHistory([]);
 }
 
-function isPercentValue(value) {
-    return Number.isFinite(value) && value >= 0 && value <= 100;
-}
-
-function isPercentRange(min, max) {
-    return isPercentValue(min) && isPercentValue(max);
-}
-
-function formatDuration(seconds) {
-    const value = Number.parseInt(seconds, 10);
-    if (!Number.isFinite(value) || value < 0) return "--";
-    if (value < 60) return `${value} 秒`;
-    if (value < 3600) return `${Math.floor(value / 60)} 分 ${value % 60} 秒`;
-    return `${Math.floor(value / 3600)} 小时 ${Math.floor((value % 3600) / 60)} 分`;
-}
-
-function pad2(value) {
-    return String(value).padStart(2, "0");
-}
-
 function toDateTimeInput(date) {
     return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
@@ -2099,22 +1978,4 @@ async function refreshTrendHistory() {
     renderTrendRangeLabel(win);
     updateGranularityLabel();
     applyHistory(result.payload.data?.rows || []);
-}
-
-function getRangeLabel(hours) {
-    if (hours === 1) return "近 1 小时";
-    if (hours === 24) return "近 24 小时";
-    if (hours === 168) return "近 7 天";
-    return `近 ${hours} 小时`;
-}
-
-function showToast(message, type = "success") {
-    const toast = document.getElementById("toast");
-    toast.textContent = message;
-    toast.className = `toast is-visible${type === "error" ? " is-error" : ""}`;
-
-    if (state.toastTimer) clearTimeout(state.toastTimer);
-    state.toastTimer = window.setTimeout(() => {
-        toast.className = "toast";
-    }, 2800);
 }

@@ -220,33 +220,6 @@
 
     <div id="toast" class="toast"></div>
 
-    <script>
-        /* ECharts 多 CDN 容错加载：主源失败自动切换备用源 */
-        (function () {
-            var cdns = [
-                "https://cdn.bootcdn.net/ajax/libs/echarts/5.4.3/echarts.min.js",
-                "https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js",
-                "https://unpkg.com/echarts@5.4.3/dist/echarts.min.js"
-            ];
-            var index = 0;
-            function loadEcharts() {
-                if (window.echarts || index >= cdns.length) {
-                    loadApp();
-                    return;
-                }
-                var script = document.createElement("script");
-                script.src = cdns[index++];
-                script.onload = loadEcharts;
-                script.onerror = loadEcharts;
-                document.head.appendChild(script);
-            }
-            function loadApp() {
-                var script = document.createElement("script");
-                script.src = "../js/main.js?v=22";
-                document.body.appendChild(script);
-            }
-            loadEcharts();
-        })();
-    </script>
+    <script type="module" src="../js/main.js?v=23"></script>
 </body>
 </html>
