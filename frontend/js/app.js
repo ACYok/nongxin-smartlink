@@ -34,6 +34,7 @@ import {
     closeAlertBanner,
     hideAlertBanner,
     markAlertsSeen,
+    pollAlerts,
     refreshAlertHistory,
     startAlertPoll,
 } from "./alerts.js";
@@ -44,6 +45,7 @@ import {
     loadDevices,
     refreshDashboard,
     renderDeviceSelect,
+    restartProgress,
     scheduleAutoRefresh,
     sendCommand,
     updateDeviceProfile,
@@ -77,6 +79,15 @@ async function boot() {
     }
     startAlertPoll();
     scheduleAutoRefresh();
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) return;
+        if (state.selectedDeviceId) {
+            refreshDashboard({ silent: true });
+            restartProgress();
+        }
+        pollAlerts();
+    });
 }
 
 boot();

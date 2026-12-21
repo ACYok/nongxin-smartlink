@@ -388,6 +388,7 @@ function stopCommandPoll() {
 }
 
 async function pollCommandStatus() {
+    if (document.hidden) return;
     if (Date.now() - state.commandPollStart > COMMAND_POLL_LIMIT_MS) {
         stopCommandPoll();
         return;
@@ -705,6 +706,7 @@ export function scheduleAutoRefresh() {
     if (!state.refreshIntervalMs) return;
 
     state.refreshTimer = window.setInterval(async () => {
+        if (document.hidden) return;
         await refreshDashboard({ silent: true });
         restartProgress();
     }, state.refreshIntervalMs);

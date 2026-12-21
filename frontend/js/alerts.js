@@ -73,6 +73,7 @@ export function startAlertPoll() {
 }
 
 export async function pollAlerts() {
+    if (document.hidden) return;
     const result = await apiGet("/alerts", { status: "active", limit: 200 });
     if (!result.ok) return;
 
