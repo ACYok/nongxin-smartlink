@@ -7,9 +7,7 @@
    返回：{status:"success", data:{username, token}}
    ═════════════════════════════════════════════ */
 
-const AUTH_API_BASE = "http://127.0.0.1:5000/api";
-const SESSION_KEY = "agri_iot_session";
-const AUTH_TOKEN_KEY = "agri_iot_auth_token";
+import { API_BASE, SESSION_KEY, AUTH_TOKEN_KEY } from "./config.js";
 
 /* ── 已登录则直达控制台 ────────────────────── */
 
@@ -96,7 +94,7 @@ async function onRegister(event) {
 
 async function postJson(path, body, msgId) {
     try {
-        const response = await fetch(`${AUTH_API_BASE}${path}`, {
+        const response = await fetch(`${API_BASE}${path}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
