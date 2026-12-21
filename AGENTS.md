@@ -116,9 +116,9 @@ docs: 补充 Git 提交规范
 | 用途 | 存储 key（localStorage） | 请求头 | 来源 | 保护范围 |
 | --- | --- | --- | --- | --- |
 | 登录鉴权 | `agri_iot_auth_token`（`auth.js` 的 `AUTH_TOKEN_KEY`） | `X-Auth-Token` | `POST /api/auth/login|register` 返回 | 仅 `/api/auth/me` 校验 |
-| 管理员写操作 | `agri_iot_admin_token`（`main.js` 的 `TOKEN_STORAGE_KEY`） | `X-Admin-Token` | 后端 `.env` 的 `ADMIN_TOKEN` | 阈值更新、设备档案更新 |
+| 管理员写操作 | `agri_iot_admin_token`（`frontend/js/config.js` 的 `TOKEN_STORAGE_KEY`） | `X-Admin-Token` | 后端 `.env` 的 `ADMIN_TOKEN` | 阈值更新、设备档案更新 |
 
-登录 token 用 `itsdangerous.URLSafeTimedSerializer`（`SECRET_KEY` 签名、7 天有效期、salt `"agri-iot-auth"`）签发。管理员 token 是明文字符串比对，由 `utils/validators.py` 的 `require_admin_token()` 校验（`ADMIN_TOKEN` 为空则跳过校验，即不设防）。前端 `main.js` 的 `authHeaders()` 会把 admin token 附加到**所有**请求头，但只有写接口会校验。
+登录 token 用 `itsdangerous.URLSafeTimedSerializer`（`SECRET_KEY` 签名、7 天有效期、salt `"agri-iot-auth"`）签发。管理员 token 是明文字符串比对，由 `utils/validators.py` 的 `require_admin_token()` 校验（`ADMIN_TOKEN` 为空则跳过校验，即不设防）。前端 `frontend/js/api.js` 的 `authHeaders()` 会把 admin token 附加到**所有**请求头，但只有写接口会校验。
 
 ### 远程控制、设备心跳与报表
 
@@ -132,10 +132,12 @@ docs: 补充 Git 提交规范
 
 ## 前端要点
 
-- 纯静态，无构建/打包。控制台结构在 `frontend/index.html`，登录页 `frontend/login.html`，逻辑集中在 [frontend/js/main.js](frontend/js/main.js)（42KB 单文件，含设备选择、指标卡、ECharts 趋势图、告警面板、阈值/设备管理）与 `frontend/js/auth.js`。
-- 后端地址是**硬编码**的两处常量：`auth.js` 的 `AUTH_API_BASE` 和 `main.js` 的 `BASE_URL`，默认 `http://127.0.0.1:5000/api`。换后端地址需同时改这两处。
-- `main.js` 顶部 `METRICS` 数组定义了五项指标（四项原指标 + CO₂）的元数据（label/颜色/单位/小数位/坐标轴/表盘上限），与后端 `SensorData` 字段一一对应；新增指标需前后端同步。
-- 登录门控：`main.js` 的 `requireSession()` 检查 `localStorage` 的 `agri_iot_session` + `agri_iot_auth_token`，缺失则重定向回 `login.html`。
+- 纯静态，无构建/打包，脚本全部为原生 ES Module（需通过 HTTP 静态服务器访问，不能 `file://` 直接打开）。登录页 `frontend/pages/login.html`（`js/auth.js`）；控制台五个页面 `frontend/pages/{main,trend,report,alert,config}.html` 只保留 `<head>` 与各自的 `.view-section`。公共外壳（背景/顶栏/侧栏/横幅/设置弹窗/toast）由 `js/shell.js` 的 `renderShell()` 在模块加载时注入；点击侧栏做局部切换（抓取目标页 `.view-section` 替换，顶栏与侧栏不重载）。
+- `js/app.js` 是控制台入口（注入外壳、绑定事件、局部导航 `navigateTo`、启动与 `visibilitychange` 处理）；`js/config.js` 集中 `API_BASE`、localStorage key、轮询常量与指标元数据；`js/state.js` 为共享状态（含 `state.page`）；`js/api.js` 请求层；`js/ui.js` 通用工具；页面逻辑按职责拆为 `dashboard.js`（主区域/控制/阈值与设备档案/自动刷新）、`trend.js`（ECharts 趋势图与范围/精度控件）、`alerts.js`、`report.js`、`config-page.js`。依赖方向单向：`config → state/ui/api → trend/alerts/report/config-page → dashboard → shell → app`。
+- 后端地址只定义在 `frontend/js/config.js` 的 `API_BASE`（默认 `http://127.0.0.1:5000/api`，可用 `window.AGRI_API_BASE` 在页面加载模块前覆盖），`app.js` 与 `auth.js` 共用。
+- `config.js` 的 `METRICS` 数组定义了五项指标（四项原指标 + CO₂）的元数据（label/颜色/单位/小数位/坐标轴/表盘上限），与后端 `SensorData` 字段一一对应；新增指标需前后端同步。
+- 登录门控：`shell.js` 的 `requireSession()` 检查 `localStorage` 的 `agri_iot_session` + `agri_iot_auth_token`，缺失则重定向回 `login.html`。
+- 轮询（5 秒仪表盘刷新、10 秒告警轮询、5 秒指令轮询）在 `document.hidden` 时跳过，切回前台立即补一次刷新。
 
 ## 其他
 

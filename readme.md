@@ -61,11 +61,11 @@ nongxin-smartlink/
 │   ├── blueprints/           #   蓝图：upload / threshold / device / alert / data / auth / control / esp32 / report
 │   ├── utils/                #   工具：alerts / queries / serializers / validators / commands / reports / time_utils
 │   └── .env.example          #   环境变量示例
-├── frontend/                 # 前端（无构建系统）
-│   ├── login.html            #   登录 / 注册页
-│   ├── index.html            #   单页控制台结构
+├── frontend/                 # 前端（无构建系统，原生 ES Module）
+│   ├── index.html            #   跳转到控制台入口页
+│   ├── pages/                #   login.html 登录注册；main / trend / report / alert / config 五页（仅内容区）
 │   ├── css/                  #   style.css / auth.css
-│   └── js/                   #   main.js（控制台逻辑）/ auth.js（登录门控）
+│   └── js/                   #   app.js 入口 / shell.js 公共外壳 / config.js 配置 / dashboard.js / trend.js / alerts.js / report.js / config-page.js / auth.js / state.js / ui.js / api.js
 ├── hardware/
 │   ├── nzxl/nzxl.ino         #   旧设备固件（Arduino IDE 工程，保留兼容）
 │   └── bangbangargo/         #   新设备固件（PlatformIO 工程）
@@ -120,7 +120,7 @@ python -m http.server 8000   # 访问 http://127.0.0.1:8000
 
 浏览器打开 `http://127.0.0.1:8000` 会进入登录页，首次使用请先点「注 册」创建账号，注册成功后自动进入控制台。
 
-> 前端默认请求 `http://127.0.0.1:5000/api`，如后端部署在其他地址，请修改 `frontend/js/main.js` 中的 `BASE_URL` 与 `frontend/js/auth.js` 中的 `AUTH_API_BASE`。
+> 前端默认请求 `http://127.0.0.1:5000/api`，如后端部署在其他地址，请修改 `frontend/js/config.js` 中的 `API_BASE`（或在页面加载模块前设置 `window.AGRI_API_BASE` 覆盖）。
 
 ### 4. 烧录硬件固件
 
