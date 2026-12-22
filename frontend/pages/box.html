@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>农芯智联 · 种植箱区域</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230c1410'/%3E%3Cpath d='M16 26c0-8 2-14 10-18-1 10-4 16-10 18zm0 0c0-6-1.5-10-8-13 1 8 3 12 8 13z' fill='%238fe388'/%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;900&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../css/style.css?v=24">
+</head>
+<body data-page="box">
+    <section class="view-section is-active" id="view-box">
+        <section class="box-stage reveal">
+            <header class="box-head">
+                <div>
+                    <p class="section-eyebrow">DIGITAL TWIN · 种植箱三维监控</p>
+                    <h2>智能种植箱</h2>
+                </div>
+                <div class="box-legend">
+                    <span><i class="legend-dot is-live"></i>在线运行</span>
+                    <span><i class="legend-dot is-idle"></i>设备离线</span>
+                    <span><i class="legend-dot is-warn"></i>指标越限</span>
+                </div>
+            </header>
+            <div class="box-canvas-wrap" id="box-canvas-wrap">
+                <div id="box-3d" class="box-canvas"></div>
+                <div class="box-hud" id="box-hud"><span>正在加载三维场景…</span></div>
+                <div class="box-offline-note" id="box-offline-note" hidden></div>
+                <div class="box-panel" id="box-panel" hidden></div>
+                <div class="box-tip" id="box-tip">左键旋转 · 右键拖动平移 · 滚轮缩放 · 点击补光灯 / 风扇 / 水泵控制</div>
+            </div>
+            <div class="box-metrics" id="box-metrics"></div>
+        </section>
+    </section>
+
+    <script type="module" src="../js/app.js?v=24"></script>
+</body>
+</html>

@@ -41,6 +41,7 @@ import {
 } from "./alerts.js";
 import { refreshReport, setupReport } from "./report.js";
 import { initConfigTabs } from "./config-page.js";
+import { disposeBoxScene, initBoxPage, resizeBoxScene } from "./box.js";
 import {
     buildMetricCards,
     loadDevices,
@@ -97,6 +98,7 @@ boot();
 /* 按当前页面初始化内容区组件 */
 function initPageModules() {
     if (state.page === "main") buildMetricCards();
+    if (state.page === "box") initBoxPage();
     if (state.page === "park") initParkPage();
     if (state.page === "trend") initTrendPage();
     if (state.page === "report") setupReport();
@@ -175,6 +177,7 @@ async function navigateTo(url, { push = true } = {}) {
 
     /* 图表与三维场景绑定在旧 DOM 上，切换前先销毁 */
     disposeTrendCharts();
+    disposeBoxScene();
     if (window.ParkScene && window.ParkScene.isActive()) window.ParkScene.unmount();
 
     currentSection.replaceWith(document.importNode(nextSection, true));
@@ -266,6 +269,7 @@ function bindShellEvents() {
 
     window.addEventListener("resize", () => {
         resizeTrendCharts();
+        resizeBoxScene();
     });
 }
 

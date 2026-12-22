@@ -95,6 +95,10 @@ const SHELL_TEMPLATE = `
                     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
                     <span>主区域</span>
                 </a>
+                <a class="side-nav-item" href="box.html" title="种植箱区域">
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="8" rx="2"/><path d="M12 11V7"/><path d="M12 7c0-2 1.5-3.2 4-3.2 0 2.4-1.5 3.8-4 3.2z"/><path d="M12 8c0-1.6-1.2-2.6-3.4-2.6 0 1.9 1.2 3 3.4 2.6z"/></svg>
+                    <span>种植箱区域</span>
+                </a>
                 <a class="side-nav-item" href="park.html" title="园区区域">
                     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18"/><path d="M5 20V9l7-5 7 5v11"/><path d="M9 20v-5h6v5"/></svg>
                     <span>园区区域</span>
