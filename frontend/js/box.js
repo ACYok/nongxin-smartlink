@@ -3,9 +3,12 @@
    敞口种植箱 / 小型植株 / 三路执行器点击控制
    ═════════════════════════════════════════════ */
 
+import { METRICS } from "./config.js";
+import { state } from "./state.js";
 import { ensureThree } from "./three-loader.js";
 
 const DROPLET_COUNT = 48;
+const DASHBOARD_EVENT = "agri:dashboard-updated";
 
 const BOX = {
     W: 4.8,
@@ -35,6 +38,8 @@ let pointerDown = null;
 let canvasHandlers = null;
 let panelOpenActuator = null;
 let panelAnchor = null;
+let drySoilColor = null;
+let wetSoilColor = null;
 
 /* ── 生命周期 ─────────────────────────────── */
 
@@ -106,6 +111,7 @@ export function disposeBoxScene() {
     }
 
     if (controls) controls.dispose();
+    document.removeEventListener(DASHBOARD_EVENT, refreshUi);
     if (renderer) {
         renderer.dispose();
         if (renderer.domElement.parentNode) renderer.domElement.remove();
@@ -125,6 +131,8 @@ export function disposeBoxScene() {
     pointerDown = null;
     panelOpenActuator = null;
     panelAnchor = null;
+    drySoilColor = null;
+    wetSoilColor = null;
 }
 
 export function resizeBoxScene() {
@@ -200,6 +208,8 @@ function mountScene(element) {
 
     raycaster = new T.Raycaster();
     pointer = new T.Vector2(-10, -10);
+    drySoilColor = new T.Color(0x6f5638);
+    wetSoilColor = new T.Color(0x2b1e12);
     bindPointer();
 
     clock = new T.Clock();
@@ -209,6 +219,8 @@ function mountScene(element) {
     resizeObserver.observe(host);
 
     mounted = true;
+    document.addEventListener(DASHBOARD_EVENT, refreshUi);
+    refreshUi();
     animate();
 }
 
@@ -549,7 +561,7 @@ function updatePointer(event) {
 function pickActuator() {
     if (!raycaster || !pointer || !sceneParts) return null;
     raycaster.setFromCamera(pointer, camera);
-    const hits = raycaster.intersectObjects(sceneParts.hitTargets, false);
+    const hits = raycaster.intersectObjects(getActiveHitTargets(), false);
     return hits.length ? hits[0].object.userData.actuator : null;
 }
 
@@ -590,6 +602,192 @@ function updatePlants(time, fanSpeed = 0) {
     });
 }
 
+/* ── 数据与界面状态 ───────────────────────── */
+
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+}
+
+function isNewDevice(device) {
+    return Boolean(device && (device.led_mode || device.fan_mode || device.pump_mode));
+}
+
+function getActiveHitTargets() {
+    if (!sceneParts) return [];
+    if (!isNewDevice(state.device)) return [sceneParts.lamp.hit];
+    return sceneParts.hitTargets;
+}
+
+function refreshUi() {
+    renderHud();
+    renderMetrics();
+    updateOfflineVisual();
+}
+
+function renderHud() {
+    const hud = document.getElementById("box-hud");
+    if (!hud) return;
+
+    const device = state.device;
+    if (!device) {
+        hud.innerHTML = '<div class="box-hud-head"><i class="legend-dot is-idle"></i><strong>等待设备接入</strong></div>';
+        return;
+    }
+
+    const online = state.connection === "online";
+    const alerts = online ? (state.alerts || []) : [];
+    const alertCount = alerts.length;
+    const tone = !online ? "idle" : alertCount ? "warn" : "live";
+    let statusText = "运行正常";
+    if (!online) statusText = state.connection === "backend_down" ? "服务连接中断" : "设备离线";
+    else if (alertCount) statusText = `指标越限 ${alertCount} 项`;
+
+    const name = device.display_name && device.display_name !== device.device_id
+        ? `${device.display_name}（${device.device_id}）`
+        : (device.device_id || state.selectedDeviceId || "--");
+    const alertLabels = alerts
+        .map((item) => METRICS.find((metric) => metric.key === item.metric)?.label || item.metric)
+        .join(" / ");
+
+    hud.innerHTML = `
+        <div class="box-hud-head">
+            <i class="legend-dot is-${tone}"></i>
+            <strong>${escapeHtml(name)}</strong>
+        </div>
+        <div class="box-hud-body">
+            <span>状态 ${escapeHtml(statusText)}</span>
+            <span>最近上报 ${escapeHtml(device.last_upload_time || "--")}</span>
+            <span>越限指标 ${escapeHtml(alertLabels || "无")}</span>
+        </div>
+    `;
+}
+
+function renderMetrics() {
+    const container = document.getElementById("box-metrics");
+    if (!container) return;
+
+    const online = state.connection === "online" && Boolean(state.device);
+    const alertMetrics = new Set(online ? (state.alerts || []).map((item) => item.metric) : []);
+
+    container.innerHTML = METRICS.map((metric) => {
+        const raw = online && state.realtime ? state.realtime[metric.key] : null;
+        const value = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
+        const hasValue = Number.isFinite(value);
+        const isWarn = online && hasValue && alertMetrics.has(metric.key);
+
+        let stateText = "--";
+        if (!online) stateText = state.device ? "离线" : "--";
+        else if (hasValue) stateText = isWarn ? "越限" : "正常";
+
+        return `
+            <article class="box-metric ${isWarn ? "is-warn" : ""}" data-metric="${metric.key}">
+                <span class="box-metric-label">${metric.label}</span>
+                <strong class="box-metric-value">${hasValue ? value.toFixed(metric.decimals) : "--"}<em>${metric.unit}</em></strong>
+                <i class="box-metric-state">${stateText}</i>
+            </article>
+        `;
+    }).join("");
+}
+
+function updateOfflineVisual() {
+    const wrap = document.getElementById("box-canvas-wrap");
+    const note = document.getElementById("box-offline-note");
+    const offline = Boolean(state.selectedDeviceId) && state.connection !== "online";
+
+    if (wrap) wrap.classList.toggle("is-offline", offline);
+    if (!note) return;
+
+    if (offline) {
+        note.hidden = false;
+        note.textContent = state.connection === "backend_down"
+            ? "服务连接中断 · 显示最后上报状态"
+            : "设备离线 · 显示最后上报状态";
+    } else {
+        note.hidden = true;
+    }
+}
+
+function updateScene(delta, time) {
+    if (!sceneParts) return;
+
+    const parts = sceneParts;
+    const device = state.device || {};
+    const online = state.connection === "online" && Boolean(state.device);
+    const newDevice = isNewDevice(device);
+
+    parts.fan.group.visible = newDevice;
+    parts.pump.group.visible = newDevice;
+
+    const brightness = newDevice
+        ? clamp(Number(device.led_brightness) || 0, 0, 100)
+        : (device.light_state === "on" ? 100 : 0);
+    const lightRatio = brightness / 100;
+    parts.lamp.light.intensity = lightRatio * 1.6;
+    parts.lamp.barMat.emissiveIntensity = 0.05 + lightRatio * 1.25;
+
+    const fanSpeed = newDevice ? clamp(Number(device.fan_speed) || 0, 0, 100) : 0;
+    if (newDevice && online) {
+        const fanRatio = fanSpeed / 100;
+        if (fanSpeed > 0) parts.fan.blades.rotation.z += delta * fanRatio * 10;
+        parts.fan.bladeMat.emissiveIntensity = 0.08 + fanRatio * 0.7;
+    }
+
+    const pumpSpeed = newDevice ? clamp(Number(device.pump_speed) || 0, 0, 100) : 0;
+    const pumpRunning = newDevice && online && pumpSpeed > 0;
+    if (!pumpRunning) {
+        parts.pump.droplets.visible = false;
+    } else {
+        parts.pump.droplets.visible = true;
+        const positions = parts.pump.droplets.geometry.attributes.position;
+        const array = positions.array;
+        const activeCount = Math.round((DROPLET_COUNT * pumpSpeed) / 100);
+        parts.pump.dropletAttrs.forEach((drop, i) => {
+            if (i >= activeCount) {
+                array[i * 3 + 1] = -10;
+                return;
+            }
+            drop.y -= drop.speed * delta;
+            if (drop.y < BOX.SOIL_TOP + 0.02) {
+                drop.y = 1.84;
+                drop.x = -1.9 + (Math.random() - 0.5) * 0.2;
+                drop.z = 0.55 + (Math.random() - 0.5) * 0.2;
+            }
+            array[i * 3] = drop.x;
+            array[i * 3 + 1] = drop.y;
+            array[i * 3 + 2] = drop.z;
+        });
+        positions.needsUpdate = true;
+    }
+
+    const soilRaw = online && state.realtime ? state.realtime.soil_humidity : null;
+    const soilValue = soilRaw === null || soilRaw === undefined || soilRaw === "" ? NaN : Number(soilRaw);
+    if (Number.isFinite(soilValue)) {
+        parts.soilMat.color.copy(drySoilColor).lerp(wetSoilColor, clamp(soilValue, 0, 100) / 100);
+    } else {
+        parts.soilMat.color.setHex(0x4a3524);
+    }
+
+    updatePlants(time, newDevice && online ? fanSpeed : 0);
+
+    const alertCount = online ? (state.alerts || []).length : 0;
+    let statusColor = 0x5c6f60;
+    if (online) statusColor = alertCount ? 0xff6d5e : 0x8fe388;
+    parts.statusLight.material.color.setHex(statusColor);
+    parts.statusLight.material.emissive.setHex(statusColor);
+    if (!online) parts.statusLight.material.emissiveIntensity = 0.35;
+    else if (alertCount) parts.statusLight.material.emissiveIntensity = 0.8 + Math.sin(time * 4) * 0.35;
+    else parts.statusLight.material.emissiveIntensity = 0.65;
+}
+
 function animate() {
     if (!mounted) return;
     rafId = requestAnimationFrame(animate);
@@ -597,7 +795,7 @@ function animate() {
     const delta = Math.min(clock.getDelta(), 0.05);
     const time = clock.elapsedTime;
 
-    updatePlants(time, 0);
+    updateScene(delta, time);
 
     controls.update();
     renderer.render(scene, camera);
