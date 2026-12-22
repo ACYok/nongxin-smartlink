@@ -6,6 +6,7 @@
 import { METRICS } from "./config.js";
 import { state } from "./state.js";
 import { ensureThree } from "./three-loader.js";
+import { sendCommand } from "./dashboard.js";
 
 const DROPLET_COUNT = 48;
 const DASHBOARD_EVENT = "agri:dashboard-updated";
@@ -35,9 +36,14 @@ let autoRotateTimer = null;
 let mountToken = 0;
 let sceneParts = null;
 let pointerDown = null;
+let lastPointerDown = null;
 let canvasHandlers = null;
 let panelOpenActuator = null;
 let panelAnchor = null;
+let lastPanelDeviceId = "";
+let panelDragging = false;
+let panelVector = null;
+let panelProjected = null;
 let drySoilColor = null;
 let wetSoilColor = null;
 
@@ -90,12 +96,15 @@ export function disposeBoxScene() {
     }
 
     if (canvasHandlers) {
-        const { canvas, onMove, onDown, onUp } = canvasHandlers;
+        const { canvas, onMove, onDown, onUp, onClick } = canvasHandlers;
         canvas.removeEventListener("pointermove", onMove);
         canvas.removeEventListener("pointerdown", onDown);
         canvas.removeEventListener("pointerup", onUp);
+        canvas.removeEventListener("click", onClick);
         canvasHandlers = null;
     }
+
+    document.removeEventListener("keydown", handleKeydown);
 
     if (scene) {
         scene.traverse((object) => {
@@ -129,8 +138,13 @@ export function disposeBoxScene() {
     pointer = null;
     sceneParts = null;
     pointerDown = null;
+    lastPointerDown = null;
     panelOpenActuator = null;
     panelAnchor = null;
+    lastPanelDeviceId = "";
+    panelDragging = false;
+    panelVector = null;
+    panelProjected = null;
     drySoilColor = null;
     wetSoilColor = null;
 }
@@ -208,6 +222,8 @@ function mountScene(element) {
 
     raycaster = new T.Raycaster();
     pointer = new T.Vector2(-10, -10);
+    panelVector = new T.Vector3();
+    panelProjected = new T.Vector3();
     drySoilColor = new T.Color(0x6f5638);
     wetSoilColor = new T.Color(0x2b1e12);
     bindPointer();
@@ -219,6 +235,7 @@ function mountScene(element) {
     resizeObserver.observe(host);
 
     mounted = true;
+    document.addEventListener("keydown", handleKeydown);
     document.addEventListener(DASHBOARD_EVENT, refreshUi);
     refreshUi();
     animate();
@@ -576,6 +593,7 @@ function bindPointer() {
 
     const onDown = (event) => {
         pointerDown = { x: event.clientX, y: event.clientY };
+        lastPointerDown = { x: event.clientX, y: event.clientY };
         canvas.style.cursor = "grabbing";
     };
 
@@ -585,10 +603,22 @@ function bindPointer() {
         canvas.style.cursor = pickActuator() ? "pointer" : "grab";
     };
 
+    const onClick = (event) => {
+        const start = lastPointerDown;
+        lastPointerDown = null;
+        if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 5) return;
+
+        updatePointer(event);
+        const hit = pickActuator();
+        if (hit) openPanel(hit);
+        else closePanel();
+    };
+
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointerup", onUp);
-    canvasHandlers = { canvas, onMove, onDown, onUp };
+    canvas.addEventListener("click", onClick);
+    canvasHandlers = { canvas, onMove, onDown, onUp, onClick };
 }
 
 function updatePlants(time, fanSpeed = 0) {
@@ -628,9 +658,14 @@ function getActiveHitTargets() {
 }
 
 function refreshUi() {
+    if (state.selectedDeviceId !== lastPanelDeviceId && panelOpenActuator) {
+        closePanel();
+    }
+    lastPanelDeviceId = state.selectedDeviceId;
     renderHud();
     renderMetrics();
     updateOfflineVisual();
+    if (panelOpenActuator && !panelDragging) renderPanel();
 }
 
 function renderHud() {
@@ -716,6 +751,245 @@ function updateOfflineVisual() {
     }
 }
 
+/* ── 执行器控制面板 ───────────────────────── */
+
+const PANEL_NAMES = { led: "补光灯", fan: "风扇", pump: "水泵" };
+const COMMAND_NAMES = { led: "set_led", fan: "set_fan", pump: "set_pump" };
+const MODE_LABELS = { auto: "自动", manual: "手动", off: "关闭" };
+const COMMAND_STATUS_LABELS = {
+    pending: "待执行",
+    delivered: "等待回执",
+    executed: "已执行",
+    failed: "失败",
+    expired: "已过期",
+};
+
+function handleKeydown(event) {
+    if (event.key === "Escape" && panelOpenActuator) closePanel();
+}
+
+function openPanel(actuator) {
+    if (!actuator || !sceneParts) return;
+    if (!isNewDevice(state.device) && actuator !== "led") return;
+
+    panelOpenActuator = actuator;
+    lastPanelDeviceId = state.selectedDeviceId;
+    renderPanel();
+    updatePanelAnchor();
+}
+
+function closePanel() {
+    panelOpenActuator = null;
+    panelAnchor = null;
+    panelDragging = false;
+
+    const panel = document.getElementById("box-panel");
+    if (!panel) return;
+    panel.hidden = true;
+    panel.innerHTML = "";
+    delete panel.dataset.actuator;
+}
+
+function formatLatestCommand() {
+    const command = state.latestCommand;
+    if (!command) return "最近指令：--";
+    const label = COMMAND_STATUS_LABELS[command.status] || command.status || "未知";
+    const id = command.id !== undefined && command.id !== null ? `（#${command.id}）` : "";
+    return `最近指令：${label}${id}${command.result ? ` · ${command.result}` : ""}`;
+}
+
+function renderPanel() {
+    const panel = document.getElementById("box-panel");
+    if (!panel) return;
+
+    if (!panelOpenActuator) {
+        panel.hidden = true;
+        panel.innerHTML = "";
+        delete panel.dataset.actuator;
+        return;
+    }
+
+    const device = state.device || {};
+    const newDevice = isNewDevice(device);
+    const online = state.connection === "online" && Boolean(state.device);
+    if (!newDevice && panelOpenActuator !== "led") {
+        closePanel();
+        return;
+    }
+
+    panel.hidden = false;
+    panel.dataset.actuator = panelOpenActuator;
+    panel.innerHTML = newDevice
+        ? renderNewDevicePanel(panelOpenActuator, device, online)
+        : renderLegacyPanel(device, online);
+    bindPanelEvents(panel, newDevice, online, device);
+}
+
+function renderNewDevicePanel(name, device, online) {
+    const title = PANEL_NAMES[name] || "执行器";
+    const mode = device[`${name}_mode`] || "";
+    const speedKey = name === "led" ? "led_brightness" : `${name}_speed`;
+    const speed = clamp(Number(device[speedKey]) || 0, 0, 100);
+    const specialLed = name === "led" && (mode === "breathe" || mode === "blink");
+
+    let modeText = "未知";
+    if (specialLed) modeText = mode === "breathe" ? "呼吸灯" : "闪烁";
+    else if (MODE_LABELS[mode]) modeText = MODE_LABELS[mode];
+    const statusText = specialLed ? modeText : `${modeText} · ${speed}%`;
+
+    const modeButtons = ["auto", "manual", "off"].map((item) => `
+        <button type="button" class="chip box-chip ${mode === item && !specialLed ? "is-active" : ""}"
+                data-mode="${item}"${online ? "" : " disabled"}>${MODE_LABELS[item]}</button>
+    `).join("");
+
+    const sliderDisabled = !online || mode !== "manual" || specialLed;
+    const speedLabel = name === "led" ? "亮度" : "速度";
+
+    return `
+        <div class="box-panel-head">
+            <strong>${title}</strong>
+            <button type="button" class="box-panel-close" aria-label="关闭">×</button>
+        </div>
+        <div class="box-panel-status">${escapeHtml(statusText)}</div>
+        <div class="chip-row">${modeButtons}</div>
+        <label class="box-panel-slider">
+            <span>${speedLabel}</span>
+            <em data-panel-speed>${speed}%</em>
+            <input type="range" min="0" max="100" step="1" value="${speed}"
+                   data-panel-slider${sliderDisabled ? " disabled" : ""}>
+        </label>
+        <div class="box-panel-meta">${escapeHtml(formatLatestCommand())}</div>
+        ${online ? "" : '<div class="box-panel-hint">设备离线，无法下发指令</div>'}
+    `;
+}
+
+function renderLegacyPanel(device, online) {
+    const mode = device.control_mode || "";
+    const light = device.light_state || "";
+    const modeText = mode === "auto" ? "自动" : mode === "manual" ? "手动" : "未知";
+    const lightText = light === "on" ? "开" : light === "off" ? "关" : "未知";
+
+    const modeButtons = ["auto", "manual"].map((item) => `
+        <button type="button" class="chip box-chip ${mode === item ? "is-active" : ""}"
+                data-legacy-mode="${item}"${online ? "" : " disabled"}>${MODE_LABELS[item]}</button>
+    `).join("");
+    const switchDisabled = !online || mode !== "manual";
+
+    return `
+        <div class="box-panel-head">
+            <strong>补光灯</strong>
+            <button type="button" class="box-panel-close" aria-label="关闭">×</button>
+        </div>
+        <div class="box-panel-status">控制模式：${modeText} · 补光灯：${lightText}</div>
+        <div class="chip-row">${modeButtons}</div>
+        <label class="switch-row box-panel-switch">
+            <input type="checkbox" data-light-switch${light === "on" ? " checked" : ""}${switchDisabled ? " disabled" : ""}>
+            <span class="switch-ui"></span>
+            <span>补光灯</span>
+        </label>
+        <div class="box-panel-meta">${escapeHtml(formatLatestCommand())}</div>
+        ${online ? "" : '<div class="box-panel-hint">设备离线，无法下发指令</div>'}
+    `;
+}
+
+function bindPanelEvents(panel, newDevice, online, device) {
+    const closeButton = panel.querySelector(".box-panel-close");
+    if (closeButton) closeButton.addEventListener("click", closePanel);
+
+    panel.onpointerdown = () => {
+        panelDragging = true;
+    };
+    const releaseDrag = () => {
+        panelDragging = false;
+    };
+    panel.onpointerup = releaseDrag;
+    panel.onpointercancel = releaseDrag;
+
+    if (newDevice) {
+        const name = panelOpenActuator;
+        const commandName = COMMAND_NAMES[name];
+        const paramKey = name === "led" ? "brightness" : "speed";
+        const speedKey = name === "led" ? "led_brightness" : `${name}_speed`;
+        const reportedSpeed = clamp(Number(device[speedKey]) || 0, 0, 100);
+        const slider = panel.querySelector("[data-panel-slider]");
+
+        panel.querySelectorAll("[data-mode]").forEach((button) => {
+            button.addEventListener("click", () => {
+                if (!online) return;
+                const mode = button.dataset.mode;
+                const params = { mode };
+                if (mode === "manual") {
+                    params[paramKey] = slider
+                        ? clamp(Number(slider.value) || 0, 0, 100)
+                        : reportedSpeed;
+                }
+                sendCommand(commandName, params);
+            });
+        });
+
+        if (slider) {
+            slider.addEventListener("input", () => {
+                const readout = panel.querySelector("[data-panel-speed]");
+                if (readout) readout.textContent = `${clamp(Number(slider.value) || 0, 0, 100)}%`;
+            });
+            slider.addEventListener("change", () => {
+                if (!online) return;
+                const value = clamp(Number(slider.value) || 0, 0, 100);
+                sendCommand(commandName, { mode: "manual", [paramKey]: value });
+            });
+        }
+        return;
+    }
+
+    panel.querySelectorAll("[data-legacy-mode]").forEach((button) => {
+        button.addEventListener("click", () => {
+            if (!online) return;
+            sendCommand("set_mode", { mode: button.dataset.legacyMode });
+        });
+    });
+
+    const lightSwitch = panel.querySelector("[data-light-switch]");
+    if (lightSwitch) {
+        lightSwitch.addEventListener("change", () => {
+            if (!online) return;
+            sendCommand("set_light", { state: lightSwitch.checked ? "on" : "off" });
+        });
+    }
+}
+
+function updatePanelAnchor() {
+    const panel = document.getElementById("box-panel");
+    const wrap = document.getElementById("box-canvas-wrap");
+    if (!panel || panel.hidden || !panelOpenActuator || !sceneParts || !camera) return;
+    if (!panelVector || !panelProjected || !wrap) return;
+
+    const hitMap = {
+        led: sceneParts.lamp.hit,
+        fan: sceneParts.fan.hit,
+        pump: sceneParts.pump.hit,
+    };
+    const target = hitMap[panelOpenActuator];
+    if (!target) return;
+
+    target.getWorldPosition(panelVector);
+    panelVector.y += 0.25;
+    panelProjected.copy(panelVector).project(camera);
+
+    const rect = wrap.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const px = (panelProjected.x * 0.5 + 0.5) * rect.width;
+    const py = (-panelProjected.y * 0.5 + 0.5) * rect.height;
+    const panelW = panel.offsetWidth || 232;
+    const panelH = panel.offsetHeight || 190;
+    const margin = 12;
+
+    const left = clamp(px - panelW / 2, margin, Math.max(margin, rect.width - panelW - margin));
+    const top = clamp(py - panelH - 14, margin, Math.max(margin, rect.height - panelH - margin));
+    panel.style.left = `${left}px`;
+    panel.style.top = `${top}px`;
+}
+
 function updateScene(delta, time) {
     if (!sceneParts) return;
 
@@ -798,5 +1072,6 @@ function animate() {
     updateScene(delta, time);
 
     controls.update();
+    updatePanelAnchor();
     renderer.render(scene, camera);
 }
