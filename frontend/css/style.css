@@ -674,8 +674,54 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .alert-count-badge.has-alert { background: var(--danger); color: #fff; animation: pulse 1.6s infinite; }
 
-.alert-list, .history-list { display: grid; gap: 10px; max-height: 420px; overflow-y: auto; padding-right: 4px; }
+.alert-list, .history-list { display: grid; gap: 10px; align-content: start; overflow-y: auto; padding-right: 4px; }
 .history-list.compact { max-height: 240px; margin-top: 4px; }
+
+/* 告警页：整页锁定在一屏内，双栏面板填充视口剩余高度，列表内部滚动 */
+body[data-page="alert"] {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+}
+body[data-page="alert"] .console-layout { flex: 1; min-height: 0; }
+body[data-page="alert"] .console-layout .page-shell {
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    min-height: 0;
+}
+body[data-page="alert"] .page-shell > .foot { flex: none; }
+body[data-page="alert"] #view-alert {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+body[data-page="alert"] #view-alert > .two-grid {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+}
+body[data-page="alert"] .two-grid > .panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+body[data-page="alert"] .two-grid > .panel > .section-head { flex: none; }
+body[data-page="alert"] .two-grid .alert-list,
+body[data-page="alert"] .two-grid .history-list {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+}
+@media (max-width: 1180px) {
+    body[data-page="alert"] #view-alert > .two-grid {
+        grid-template-rows: repeat(2, minmax(0, 1fr));
+    }
+}
 
 .alert-item {
     padding: 14px 16px;
