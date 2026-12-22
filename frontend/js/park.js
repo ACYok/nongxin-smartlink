@@ -1258,11 +1258,13 @@
             canvas.style.cursor = hits.length ? "pointer" : "grab";
         });
 
-        canvas.addEventListener("pointerdown", () => {
+        canvas.addEventListener("pointerdown", (event) => {
+            if (event.button !== 0) return;
             canvas.style.cursor = "grabbing";
         });
 
-        canvas.addEventListener("pointerup", () => {
+        canvas.addEventListener("pointerup", (event) => {
+            if (event.button !== 0) return;
             canvas.style.cursor = "grab";
         });
 
@@ -1278,6 +1280,10 @@
             controls.target.set(house.position.x, 2.8, 0);
             renderSceneState();
         });
+    }
+
+    function blockContextMenu(event) {
+        event.stopPropagation();
     }
 
     /* ── 键盘平移 ─────────────────────────────── */
@@ -1464,14 +1470,18 @@
         controls.minDistance = 12;
         controls.maxDistance = 120;
         controls.maxPolarAngle = Math.PI / 2.05;
-        controls.enablePan = true;
+        controls.enablePan = false;
         controls.screenSpacePanning = true;
         controls.panSpeed = 1.2;
         controls.rotateSpeed = 0.55;
         /* 加载后自动环绕展示，用户拖动即暂停，空闲 7 秒后恢复 */
         controls.autoRotate = true;
         controls.autoRotateSpeed = 0.55;
-        controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+        controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: -1, RIGHT: -1 };
+        controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
+
+        /* 右键留给浏览器菜单，不让 OrbitControls 拦截拖拽或阻止默认菜单 */
+        host.addEventListener("contextmenu", blockContextMenu, true);
 
         controls.addEventListener("start", () => {
             controls.autoRotate = false;
@@ -1527,6 +1537,7 @@
 
         unbindKeyboard();
         destroyScene();
+        if (host) host.removeEventListener("contextmenu", blockContextMenu, true);
         if (host) host.innerHTML = "";
         host = null;
         mounted = false;
