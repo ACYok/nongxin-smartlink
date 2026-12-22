@@ -59,6 +59,8 @@ export function initBoxPage() {
     }
 
     const token = (mountToken += 1);
+    document.addEventListener(DASHBOARD_EVENT, refreshUi);
+    refreshUi();
     target.innerHTML = '<p class="box-fallback">正在加载三维场景…</p>';
 
     ensureThree()
@@ -71,17 +73,20 @@ export function initBoxPage() {
             } catch (error) {
                 console.error(error);
                 current.innerHTML = '<p class="box-fallback">三维组件加载失败，请检查网络后重试</p>';
+                refreshUi();
             }
         })
         .catch(() => {
             if (token !== mountToken) return;
             const current = document.getElementById("box-3d");
             if (current) current.innerHTML = '<p class="box-fallback">三维组件加载失败，请检查网络后重试</p>';
+            refreshUi();
         });
 }
 
 export function disposeBoxScene() {
     mountToken += 1;
+    document.removeEventListener(DASHBOARD_EVENT, refreshUi);
     if (!mounted && !renderer) return;
 
     if (rafId) cancelAnimationFrame(rafId);
@@ -120,7 +125,6 @@ export function disposeBoxScene() {
     }
 
     if (controls) controls.dispose();
-    document.removeEventListener(DASHBOARD_EVENT, refreshUi);
     if (renderer) {
         renderer.dispose();
         if (renderer.domElement.parentNode) renderer.domElement.remove();
@@ -236,7 +240,6 @@ function mountScene(element) {
 
     mounted = true;
     document.addEventListener("keydown", handleKeydown);
-    document.addEventListener(DASHBOARD_EVENT, refreshUi);
     refreshUi();
     animate();
 }

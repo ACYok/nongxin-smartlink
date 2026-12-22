@@ -1714,9 +1714,40 @@ body[data-page]:not(.is-shell-ready) > .view-section {
     .box-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
+@media (max-width: 900px) {
+    .box-hud {
+        top: 12px;
+        left: 12px;
+        min-width: 160px;
+        padding: 10px 12px;
+        font-size: 11.5px;
+    }
+
+    .box-offline-note {
+        top: 12px;
+        max-width: calc(100% - 24px);
+        padding: 6px 12px;
+        font-size: 11px;
+        white-space: normal;
+        text-align: center;
+    }
+
+    .box-panel {
+        width: 214px;
+        padding: 12px;
+    }
+}
+
 @media (max-width: 720px) {
     .box-canvas-wrap { height: 380px; }
     .box-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .box-legend { display: none; }
+    .box-tip {
+        right: 12px;
+        left: 12px;
+        bottom: 10px;
+        font-size: 10px;
+        text-align: right;
+    }
 }
 
