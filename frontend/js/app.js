@@ -4,6 +4,7 @@
    ═════════════════════════════════════════════ */
 
 import { TOKEN_STORAGE_KEY } from "./config.js";
+import { ensureThree, loadScript } from "./three-loader.js";
 import { state } from "./state.js";
 import { showToast } from "./ui.js";
 import {
@@ -55,6 +56,9 @@ import {
 /* 外壳（顶栏 / 侧栏 / 弹窗）事件只绑定一次 */
 let shellBound = false;
 
+/* 园区三维场景脚本加载状态 */
+let parkLoading = null;
+
 /* ── 启动 ─────────────────────────────────── */
 
 async function boot() {
@@ -101,47 +105,6 @@ function initPageModules() {
 
 /* ── 园区三维沙盘：Three.js 与场景脚本按需加载 ── */
 
-const THREE_CDN = [
-    "https://cdn.jsdelivr.net/npm/three@0.137.0/build/three.min.js",
-    "https://unpkg.com/three@0.137.0/build/three.min.js",
-];
-const ORBIT_CDN = [
-    "https://cdn.jsdelivr.net/npm/three@0.137.0/examples/js/controls/OrbitControls.js",
-    "https://unpkg.com/three@0.137.0/examples/js/controls/OrbitControls.js",
-];
-let parkLoading = null;
-
-function loadScript(src) {
-    return new Promise((resolve, reject) => {
-        if (document.querySelector(`script[data-src="${src}"]`)) {
-            resolve();
-            return;
-        }
-        const script = document.createElement("script");
-        script.src = src;
-        script.dataset.src = src;
-        script.onload = () => resolve();
-        script.onerror = () => {
-            script.remove();
-            reject(new Error(`加载失败：${src}`));
-        };
-        document.body.appendChild(script);
-    });
-}
-
-async function loadFirstAvailable(sources) {
-    let lastError = null;
-    for (const src of sources) {
-        try {
-            await loadScript(src);
-            return;
-        } catch (error) {
-            lastError = error;
-        }
-    }
-    throw lastError || new Error("脚本加载失败");
-}
-
 function initParkPage() {
     const host = document.getElementById("park-3d");
     if (!host) return;
@@ -153,8 +116,7 @@ function initParkPage() {
 
     if (!parkLoading) {
         parkLoading = (async () => {
-            if (!window.THREE) await loadFirstAvailable(THREE_CDN);
-            if (!window.THREE.OrbitControls) await loadFirstAvailable(ORBIT_CDN);
+            await ensureThree();
             if (!window.ParkScene) await loadScript("../js/park.js?v=1");
         })().catch((error) => {
             parkLoading = null;
