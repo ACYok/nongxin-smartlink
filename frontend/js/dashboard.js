@@ -29,6 +29,17 @@ import {
 } from "./trend.js";
 import { applyAlertHistory, renderActiveAlerts } from "./alerts.js";
 
+let loopNotifyScheduled = false;
+
+function notifyLoopUpdated() {
+    if (loopNotifyScheduled) return;
+    loopNotifyScheduled = true;
+    queueMicrotask(() => {
+        loopNotifyScheduled = false;
+        document.dispatchEvent(new CustomEvent("agri:dashboard-updated"));
+    });
+}
+
 export function buildMetricCards() {
     const grid = document.getElementById("metrics-grid");
     if (!grid) return;
@@ -115,6 +126,7 @@ export function renderDeviceSelect() {
 export async function refreshDashboard({ silent = false } = {}) {
     if (!state.selectedDeviceId) {
         renderEmptyDashboard();
+        notifyLoopUpdated();
         return;
     }
 
@@ -156,6 +168,7 @@ export async function refreshDashboard({ silent = false } = {}) {
     if (!status.ok && status.status === 0) {
         setConnectionState("backend_down");
         if (!silent) showToast(status.msg || "无法连接后端服务", "error");
+        notifyLoopUpdated();
         return;
     }
 
@@ -178,6 +191,7 @@ export async function refreshDashboard({ silent = false } = {}) {
         applyHistory(history.payload.data?.rows || []);
     }
     if (alertHistory.ok) applyAlertHistory(alertHistory.payload.data || []);
+    notifyLoopUpdated();
 }
 
 function setConnectionState(connection, detail = {}) {
@@ -233,6 +247,8 @@ function applyWriteAvailability() {
 
 function applyStatus(data) {
     state.device = data.device || null;
+    state.latestCommand = data.latest_command || null;
+    notifyLoopUpdated();
 
     if (has("last-upload-time")) {
         document.getElementById("last-upload-time").textContent = data.last_upload_time || "--";
@@ -404,6 +420,9 @@ function isTerminalCommand(command) {
 }
 
 function applyRealtime(data, alerts) {
+    state.realtime = data || null;
+    state.alerts = alerts || [];
+    notifyLoopUpdated();
     if (!has("metrics-grid")) return;
     const alertMap = new Map(alerts.map((item) => [item.metric, item]));
 
