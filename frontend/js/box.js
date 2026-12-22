@@ -125,6 +125,7 @@ export function disposeBoxScene() {
     }
 
     if (controls) controls.dispose();
+    if (host) host.removeEventListener("contextmenu", blockContextMenu, true);
     if (renderer) {
         renderer.dispose();
         if (renderer.domElement.parentNode) renderer.domElement.remove();
@@ -195,6 +196,9 @@ function mountScene(element) {
     sceneParts = buildWorld(T);
     scene.add(sceneParts.root);
 
+    /* 右键留给浏览器菜单，不让 OrbitControls 拦截拖拽或阻止默认菜单 */
+    host.addEventListener("contextmenu", blockContextMenu, true);
+
     controls = new T.OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
@@ -202,13 +206,14 @@ function mountScene(element) {
     controls.minDistance = 5;
     controls.maxDistance = 24;
     controls.maxPolarAngle = Math.PI / 2.05;
-    controls.enablePan = true;
+    controls.enablePan = false;
     controls.screenSpacePanning = true;
     controls.panSpeed = 1.1;
     controls.rotateSpeed = 0.55;
     controls.autoRotate = true;
     controls.autoRotateSpeed = 0.55;
-    controls.touches = { ONE: T.TOUCH.ROTATE, TWO: T.TOUCH.DOLLY_PAN };
+    controls.mouseButtons = { LEFT: T.MOUSE.ROTATE, MIDDLE: -1, RIGHT: -1 };
+    controls.touches = { ONE: T.TOUCH.ROTATE, TWO: T.TOUCH.DOLLY_ROTATE };
 
     controls.addEventListener("start", () => {
         controls.autoRotate = false;
@@ -571,6 +576,10 @@ function createPump(T, hitMat) {
 
 /* ── 交互与动画 ───────────────────────────── */
 
+function blockContextMenu(event) {
+    event.stopPropagation();
+}
+
 function updatePointer(event) {
     if (!renderer || !camera || !pointer) return;
     const rect = renderer.domElement.getBoundingClientRect();
@@ -595,12 +604,14 @@ function bindPointer() {
     };
 
     const onDown = (event) => {
+        if (event.button !== 0) return;
         pointerDown = { x: event.clientX, y: event.clientY };
         lastPointerDown = { x: event.clientX, y: event.clientY };
         canvas.style.cursor = "grabbing";
     };
 
     const onUp = (event) => {
+        if (event.button !== 0) return;
         pointerDown = null;
         updatePointer(event);
         canvas.style.cursor = pickActuator() ? "pointer" : "grab";
