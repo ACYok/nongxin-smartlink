@@ -12,6 +12,8 @@
 
 目前接入两代设备：旧设备 `Agri_IoT_001`（固件 `hardware/nzxl`，仅补光灯）与新设备 `Agri_IoT_002`（固件 `hardware/bangbangargo`，补光 + 风扇 + 水泵 + CO₂）。两套设备共用同一套后端与前端，数据按 `device_id` 区分。
 
+控制台包含独立的「种植箱区域」三维视图，展示敞口种植箱与小型植株，支持点击场景内的补光灯 / 风扇 / 水泵进行远程控制；园区立体沙盘保留为后续规划内容。
+
 | 指标 | 采集来源 | 单位 | 说明 |
 | --- | --- | --- | --- |
 | 土壤湿度 | 土壤湿度传感器（ADC） | % | 数值越大越湿润 |
@@ -63,9 +65,9 @@ nongxin-smartlink/
 │   └── .env.example          #   环境变量示例
 ├── frontend/                 # 前端（无构建系统，原生 ES Module）
 │   ├── index.html            #   跳转到控制台入口页
-│   ├── pages/                #   login.html 登录注册；main / trend / report / alert / config 五页（仅内容区）
+│   ├── pages/                #   login.html 登录注册；main / box / park / trend / report / alert / config 页（仅内容区）
 │   ├── css/                  #   style.css / auth.css
-│   └── js/                   #   app.js 入口 / shell.js 公共外壳 / config.js 配置 / dashboard.js / trend.js / alerts.js / report.js / config-page.js / auth.js / state.js / ui.js / api.js
+│   └── js/                   #   app.js 入口 / shell.js 公共外壳 / config.js 配置 / dashboard.js / box.js / three-loader.js / trend.js / alerts.js / report.js / config-page.js / auth.js / state.js / ui.js / api.js
 ├── hardware/
 │   ├── nzxl/nzxl.ino         #   旧设备固件（Arduino IDE 工程，保留兼容）
 │   └── bangbangargo/         #   新设备固件（PlatformIO 工程）
