@@ -9,11 +9,27 @@
 
 import { API_BASE, SESSION_KEY, AUTH_TOKEN_KEY } from "./config.js";
 
-/* ── 已登录则直达控制台 ────────────────────── */
+/* ── 已登录则校验 token 后直达控制台 ────────── */
 
-if (localStorage.getItem(SESSION_KEY) && localStorage.getItem(AUTH_TOKEN_KEY)) {
-    window.location.replace("main.html");
+async function redirectIfAlreadyLoggedIn() {
+    const token = localStorage.getItem(AUTH_TOKEN_KEY);
+    if (!localStorage.getItem(SESSION_KEY) || !token) return;
+    try {
+        const response = await fetch(`${API_BASE}/auth/me`, { headers: { "X-Auth-Token": token } });
+        if (response.ok) {
+            window.location.replace("main.html");
+            return;
+        }
+        if (response.status === 401 || response.status === 404) {
+            localStorage.removeItem(SESSION_KEY);
+            localStorage.removeItem(AUTH_TOKEN_KEY);
+        }
+    } catch {
+        /* 网络异常时留在登录页，由用户手动重试 */
+    }
 }
+
+redirectIfAlreadyLoggedIn();
 
 document.addEventListener("DOMContentLoaded", () => {
     bindTabs();

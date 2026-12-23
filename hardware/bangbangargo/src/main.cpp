@@ -33,6 +33,7 @@ const char* WIFI_PASSWORD   = "替换为WiFi密码";
 const char* BACKEND_HOST    = "10.191.39.225";
 const int   BACKEND_PORT    = 5000;
 const char* DEVICE_ID       = "Agri_IoT_002";
+const char* DEVICE_KEY      = "";              // 与后端 DEVICE_API_KEY 一致；留空表示不校验
 #define NET_INTERVAL_MS   5000
 #define HTTP_TIMEOUT_MS   2000
 #define WIFI_RETRY_MS     10000
@@ -297,6 +298,7 @@ void uploadReading() {
   http.setTimeout(HTTP_TIMEOUT_MS);
   http.begin(url);
   http.addHeader("Content-Type", "application/json");
+  if (DEVICE_KEY[0] != '\0') http.addHeader("X-Device-Key", DEVICE_KEY);
 
   String payload;
   serializeJson(doc, payload);
@@ -340,6 +342,7 @@ void pollCommands() {
   HTTPClient http;
   http.setTimeout(HTTP_TIMEOUT_MS);
   http.begin(url);
+  if (DEVICE_KEY[0] != '\0') http.addHeader("X-Device-Key", DEVICE_KEY);
   int code = http.GET();
   if (code != 200) { http.end(); return; }
 

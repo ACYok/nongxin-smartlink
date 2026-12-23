@@ -2,7 +2,7 @@
    农芯智联 · 前端共享状态
    ═════════════════════════════════════════════ */
 
-import { SEEN_ALERTS_KEY, TOKEN_STORAGE_KEY } from "./config.js";
+import { AUTH_TOKEN_KEY, SEEN_ALERTS_KEY, TOKEN_STORAGE_KEY } from "./config.js";
 
 /* 当前页面：由 <body data-page="..."> 指定，用于多页拆分后按页初始化 */
 export const state = {
@@ -39,4 +39,5 @@ export const state = {
     reportGranularity: "day",
     reportRows: [],
     adminToken: localStorage.getItem(TOKEN_STORAGE_KEY) || "",
+    authToken: localStorage.getItem(AUTH_TOKEN_KEY) || "",
 };

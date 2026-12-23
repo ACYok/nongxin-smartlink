@@ -86,11 +86,11 @@ docs: 补充 Git 提交规范
 
 分层结构：
 
-- **`config.py`** — 用 `python-dotenv` 读取 `.env`，拼出 `SQLALCHEMY_DATABASE_URI`（mysql+pymysql）。同时暴露 `ADMIN_TOKEN`、`SECRET_KEY`、`FLASK_PORT`、`DEBUG`。
+- **`config.py`** — 用 `python-dotenv` 读取 `.env`，拼出 `SQLALCHEMY_DATABASE_URI`（mysql+pymysql）。同时暴露 `ADMIN_TOKEN`、`ADMIN_USERNAMES`、`DEVICE_API_KEY`、`CORS_ORIGINS`、`SECRET_KEY`、`FLASK_PORT`、`DEBUG`。
 - **`extensions.py`** — 唯一的 `db = SQLAlchemy()` 实例，避免循环导入。
 - **`models/`** — 6 张表：`SensorData`、`Threshold`、`Device`、`AlertEvent`、`User`、`DeviceCommand`。均在 `__init__.py` 导出。
 - **`blueprints/`** — 每个资源一个蓝图，`url_prefix="/api"`，在 `blueprints/__init__.py` 的 `register_blueprints` 中统一注册：`upload` / `threshold` / `device` / `alert` / `data` / `auth` / `control` / `esp32` / `report`。
-- **`utils/`** — 纯函数层：`alerts`（阈值判定 + 告警同步）、`queries`（查询构造与聚合）、`serializers`（模型→dict，统一做百分数 clamp 与 `format_dt`）、`validators`（校验 + `require_admin_token`）、`time_utils`（`format_dt`/`parse_dt`）、`commands`（指令入队/领取/回执/惰性过期）、`reports`（日/月分桶聚合）。
+- **`utils/`** — 纯函数层：`alerts`（阈值判定 + 告警同步）、`queries`（查询构造与聚合）、`serializers`（模型→dict，统一做百分数 clamp 与 `format_dt`）、`validators`（数值校验与 clamp）、`security`（登录 token、管理员与设备密钥鉴权）、`time_utils`（`format_dt`/`parse_dt`）、`commands`（指令入队/领取/回执/惰性过期）、`reports`（日/月分桶聚合）。
 
 蓝图只做路由编排（取参 → 调 utils → 序列化返回），业务逻辑都下沉到 `utils/`。所有接口统一返回 `{"status": "success"|"error", "msg"|"data": ...}` 结构。
 
@@ -111,14 +111,16 @@ docs: 补充 Git 提交规范
 
 告警持久化只发生在 ESP32 上报时（`upload.py` 内 `db.session.commit()` 之前）；`/api/data/realtime`、`/api/device/status` 等只读接口里的 `build_alerts` 是即时计算、**不落库**。
 
-### 两套独立的 token（易混淆）
+### 两套 token 与全局鉴权
 
 | 用途 | 存储 key（localStorage） | 请求头 | 来源 | 保护范围 |
 | --- | --- | --- | --- | --- |
-| 登录鉴权 | `agri_iot_auth_token`（`auth.js` 的 `AUTH_TOKEN_KEY`） | `X-Auth-Token` | `POST /api/auth/login|register` 返回 | 仅 `/api/auth/me` 校验 |
-| 管理员写操作 | `agri_iot_admin_token`（`frontend/js/config.js` 的 `TOKEN_STORAGE_KEY`） | `X-Admin-Token` | 后端 `.env` 的 `ADMIN_TOKEN` | 阈值更新、设备档案更新 |
+| 登录鉴权 | `agri_iot_auth_token`（`auth.js` 的 `AUTH_TOKEN_KEY`） | `X-Auth-Token` | `POST /api/auth/login|register` 返回 | 除 `/api/auth/login`、`/api/auth/register` 与设备接口外的全部 `/api/*` |
+| 管理员写操作 | `agri_iot_admin_token`（`frontend/js/config.js` 的 `TOKEN_STORAGE_KEY`） | `X-Admin-Token` | 后端 `.env` 的 `ADMIN_TOKEN` 或 `ADMIN_USERNAMES` 中的用户名 | 阈值更新、设备控制、设备档案更新 |
 
-登录 token 用 `itsdangerous.URLSafeTimedSerializer`（`SECRET_KEY` 签名、7 天有效期、salt `"agri-iot-auth"`）签发。管理员 token 是明文字符串比对，由 `utils/validators.py` 的 `require_admin_token()` 校验（`ADMIN_TOKEN` 为空则跳过校验，即不设防）。前端 `frontend/js/api.js` 的 `authHeaders()` 会把 admin token 附加到**所有**请求头，但只有写接口会校验。
+登录 token 用 `itsdangerous.URLSafeTimedSerializer`（`SECRET_KEY` 签名、7 天有效期、salt `"agri-iot-auth"`）签发，校验逻辑集中在 `utils/security.py`。`app.py` 的 `before_request`（`enforce_api_auth`）对 `/api/*` 统一校验：`OPTIONS` 预检直接放行；`/api/esp32/upload`、`/api/esp32/commands`、`/api/threshold/get` 走设备密钥（配置 `DEVICE_API_KEY` 后要求 `X-Device-Key`，未配置则不强制；`threshold/get` 同时接受登录 token）。其余接口缺少/过期/无效 token 均返回 401。写接口调用 `require_admin()`：当前登录用户名在 `ADMIN_USERNAMES` 中，或 `X-Admin-Token` 与 `ADMIN_TOKEN` 常量时间匹配；两者都未配置时写操作一律 403。`ADMIN_USERNAMES` 中的用户名在 `users` 非空时禁止公开注册。
+
+前端 `frontend/js/api.js` 对所有请求附带 `X-Auth-Token`，只有 `apiSend` 附带 `X-Admin-Token`；收到 401 时清理本地会话并跳转 `login.html`（5xx/网络错误不清理）。`shell.js` 的 `verifySession()` 在控制台启动时调用 `/api/auth/me` 校验会话。CORS 仅放行 `CORS_ORIGINS` 中的来源（默认 `http://127.0.0.1:8000,http://localhost:8000`）。
 
 ### 远程控制、设备心跳与报表
 

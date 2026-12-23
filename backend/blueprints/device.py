@@ -7,9 +7,9 @@ from extensions import db
 from models import Device, DeviceCommand, SensorData
 from utils.alerts import build_alerts
 from utils.queries import build_sensor_query, get_device_record, get_latest_threshold, get_or_create_device
+from utils.security import require_admin
 from utils.serializers import serialize_command, serialize_device, serialize_sensor_row, serialize_threshold
 from utils.time_utils import format_dt
-from utils.validators import require_admin_token
 
 device_bp = Blueprint("device", __name__, url_prefix="/api")
 
@@ -73,7 +73,7 @@ def get_devices():
 
 @device_bp.route("/devices/<device_id>", methods=["PUT"])
 def update_device(device_id):
-    auth_error = require_admin_token()
+    auth_error = require_admin()
     if auth_error:
         return auth_error
 

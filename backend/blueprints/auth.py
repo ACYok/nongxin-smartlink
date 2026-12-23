@@ -2,24 +2,17 @@ import re
 from datetime import datetime
 
 from flask import Blueprint, jsonify, request
-from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from config import SECRET_KEY
+from config import ADMIN_USERNAMES
 from extensions import db
 from models import User
+from utils.security import is_admin_user, issue_token, resolve_user_from_token
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api")
 
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{3,20}$")
 MIN_PASSWORD_LENGTH = 6
-TOKEN_MAX_AGE = 7 * 24 * 3600  # token 有效期 7 天
-
-_serializer = URLSafeTimedSerializer(SECRET_KEY, salt="agri-iot-auth")
-
-
-def issue_token(username):
-    return _serializer.dumps({"username": username})
 
 
 def validate_credentials(username, password):
@@ -40,6 +33,9 @@ def register():
         error = validate_credentials(username, password)
         if error:
             return jsonify({"status": "error", "msg": error}), 400
+
+        if username in ADMIN_USERNAMES and User.query.count() > 0:
+            return jsonify({"status": "error", "msg": "该用户名为系统保留"}), 409
 
         if User.query.filter_by(username=username).first():
             return jsonify({"status": "error", "msg": "该用户名已被注册"}), 409
@@ -99,22 +95,17 @@ def get_current_user():
     token = request.headers.get("X-Auth-Token", "").strip()
     if not token:
         return jsonify({"status": "error", "msg": "缺少登录令牌"}), 401
-    try:
-        payload = _serializer.loads(token, max_age=TOKEN_MAX_AGE)
-    except SignatureExpired:
-        return jsonify({"status": "error", "msg": "登录已过期，请重新登录"}), 401
-    except BadSignature:
-        return jsonify({"status": "error", "msg": "登录令牌无效"}), 401
 
-    user = User.query.filter_by(username=payload.get("username")).first()
+    user, error_msg, status = resolve_user_from_token(token)
     if not user:
-        return jsonify({"status": "error", "msg": "用户不存在"}), 404
+        return jsonify({"status": "error", "msg": error_msg}), status
 
     return jsonify(
         {
             "status": "success",
             "data": {
                 "username": user.username,
+                "is_admin": is_admin_user(user),
                 "created_at": user.created_at.strftime("%Y-%m-%d %H:%M:%S") if user.created_at else None,
                 "last_login_at": user.last_login_at.strftime("%Y-%m-%d %H:%M:%S") if user.last_login_at else None,
             },

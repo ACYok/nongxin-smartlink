@@ -8,7 +8,10 @@
 
     /* 与 config.js 的 API_BASE 保持一致，支持部署时用 window.AGRI_API_BASE 覆盖 */
     const API = (window.AGRI_API_BASE || "http://127.0.0.1:5000/api").replace(/\/$/, "");
+    const AUTH_TOKEN_KEY = "agri_iot_auth_token";
+    const SESSION_KEY = "agri_iot_session";
     const POLL_MS = 5000;
+    let redirectingToLogin = false;
 
     const METRICS = [
         { key: "soil_humidity", label: "土壤湿度", unit: "%", decimals: 1 },
@@ -126,6 +129,23 @@
         return -6.6 + row * 6.6;
     }
 
+    function authHeaders() {
+        const headers = {};
+        const token = localStorage.getItem(AUTH_TOKEN_KEY) || "";
+        if (token) headers["X-Auth-Token"] = token;
+        return headers;
+    }
+
+    function clearSessionAndRedirect() {
+        localStorage.removeItem(SESSION_KEY);
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+        if (redirectingToLogin) return;
+        redirectingToLogin = true;
+        if (window.location.pathname.split("/").pop() !== "login.html") {
+            window.location.replace("login.html");
+        }
+    }
+
     async function fetchData(path, params) {
         const url = new URL(API + path);
         Object.entries(params || {}).forEach(([key, value]) => {
@@ -133,8 +153,12 @@
                 url.searchParams.set(key, value);
             }
         });
-        const response = await fetch(url.toString());
+        const response = await fetch(url.toString(), { headers: authHeaders() });
         const payload = await response.json().catch(() => ({}));
+        if (response.status === 401) {
+            clearSessionAndRedirect();
+            throw new Error(payload.msg || "登录已过期，请重新登录");
+        }
         if (!response.ok || payload.status !== "success") {
             throw new Error(payload.msg || "请求失败");
         }

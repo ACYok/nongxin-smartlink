@@ -4,7 +4,7 @@
    外壳标记由 renderShell() 在模块加载时注入
    ═════════════════════════════════════════════ */
 
-import { AUTH_TOKEN_KEY, SESSION_KEY } from "./config.js";
+import { API_BASE, AUTH_TOKEN_KEY, SESSION_KEY } from "./config.js";
 import { state } from "./state.js";
 
 const SHELL_TEMPLATE = `
@@ -238,9 +238,39 @@ export function requireSession() {
     return true;
 }
 
-export function logout() {
+export function clearSession() {
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem(AUTH_TOKEN_KEY);
+}
+
+export async function verifySession() {
+    const token = localStorage.getItem(AUTH_TOKEN_KEY) || "";
+    if (!token) {
+        clearSession();
+        window.location.replace("login.html");
+        return false;
+    }
+    try {
+        const response = await fetch(`${API_BASE}/auth/me`, { headers: { "X-Auth-Token": token } });
+        if (response.status === 401 || response.status === 404) {
+            clearSession();
+            window.location.replace("login.html");
+            return false;
+        }
+        if (response.ok) {
+            const payload = await response.json().catch(() => ({}));
+            if (payload.data?.username) {
+                document.getElementById("user-name").textContent = payload.data.username;
+            }
+        }
+        return true;
+    } catch {
+        return true;
+    }
+}
+
+export function logout() {
+    clearSession();
     window.location.replace("login.html");
 }
 

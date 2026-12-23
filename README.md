@@ -135,6 +135,7 @@ pio run -d hardware/bangbangargo -t upload
 | `WIFI_SSID` / `WIFI_PASSWORD` | 目标 WiFi 名称与密码 |
 | `BACKEND_HOST` / `BACKEND_PORT` | 后端服务所在电脑的局域网 IP 与端口 |
 | `DEVICE_ID` | 设备唯一 ID，默认 `Agri_IoT_002` |
+| `DEVICE_KEY` | 可选，与后端 `.env` 的 `DEVICE_API_KEY` 一致；后端未配置时留空即可 |
 
 #### 旧设备 `Agri_IoT_001`（Arduino IDE，保留兼容）
 
@@ -144,7 +145,7 @@ pio run -d hardware/bangbangargo -t upload
 - `Adafruit GFX Library` / `Adafruit SSD1306`（OLED）
 - `ArduinoJson`
 
-烧录前修改顶部 WiFi `ssid` / `password`、`BACKEND_IP` / `BACKEND_PORT` 和 `deviceId`（默认 `Agri_IoT_001`）。
+烧录前修改顶部 WiFi `ssid` / `password`、`BACKEND_IP` / `BACKEND_PORT`、`deviceId`（默认 `Agri_IoT_001`）与可选的 `DEVICE_KEY`（与后端 `DEVICE_API_KEY` 一致）。
 
 ---
 
@@ -231,9 +232,17 @@ pio run -d hardware/bangbangargo -t upload
 
 | 接口 | 方法 | 说明 |
 | --- | --- | --- |
-| `/api/auth/register` | POST | 注册，body `{username, password}`，用户名 3~20 位字母/数字/下划线，密码 ≥ 6 位 |
+| `/api/auth/register` | POST | 注册，body `{username, password}`，用户名 3~20 位字母/数字/下划线，密码 ≥ 6 位；`users` 非空时禁止注册 `ADMIN_USERNAMES` 中的保留用户名 |
 | `/api/auth/login` | POST | 登录，body `{username, password}` |
-| `/api/auth/me` | GET | 校验 token，需请求头 `X-Auth-Token` |
+| `/api/auth/me` | GET | 校验 token，需请求头 `X-Auth-Token`；返回含 `is_admin` |
+
+### 鉴权规则
+
+- 除 `/api/auth/login`、`/api/auth/register` 与设备接口（`/api/esp32/*`、`/api/threshold/get`）外，所有 `/api/*` 接口都需要请求头 `X-Auth-Token`；缺失、过期或无效返回 401。
+- 写操作（阈值更新、设备控制、设备档案更新）需要管理员身份：登录用户名在 `ADMIN_USERNAMES` 中，或请求头 `X-Admin-Token` 与 `ADMIN_TOKEN` 一致；两者都未配置时写操作返回 403。
+- 前端启动时会调用 `/api/auth/me` 校验 token；任意接口返回 401 会自动清理本地会话并跳回登录页。`X-Admin-Token` 只在写请求中发送。
+- 配置 `DEVICE_API_KEY` 后，ESP32 上传 / 取指令 / 读取阈值必须携带 `X-Device-Key`；未配置时保持兼容（两套固件需设置相同的 `DEVICE_KEY` 并重新烧录）。
+- `CORS_ORIGINS` 控制允许访问后端的前端来源，默认仅 `http://127.0.0.1:8000,http://localhost:8000`；通过局域网 IP 或其他端口访问前端时需在 `backend/.env` 中追加来源（或设为 `*`）。
 
 注册/登录取值成功的返回结构：
 
@@ -248,6 +257,8 @@ pio run -d hardware/bangbangargo -t upload
 前端将 `data.token` 存入 `localStorage` 的 `agri_iot_auth_token`，用户名存入 `agri_iot_session`；点击顶栏退出按钮会同时清除两者并返回登录页。
 
 > `SECRET_KEY` 用于 token 签名，可在 `backend/.env` 中配置；留空时使用内置开发密钥，正式部署建议改为随机长字符串。
+>
+> 新增配置项：`ADMIN_USERNAMES`（管理员用户名，逗号分隔）、`ADMIN_TOKEN`（兼容的管理员令牌，可选）、`DEVICE_API_KEY`（ESP32 设备密钥，留空不校验）、`CORS_ORIGINS`（允许的前端来源）。
 
 ---
 

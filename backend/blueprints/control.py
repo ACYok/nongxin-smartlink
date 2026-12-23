@@ -5,8 +5,8 @@ from flask import Blueprint, jsonify, request
 from extensions import db
 from models import Device
 from utils.commands import enqueue_command, validate_command
+from utils.security import require_admin
 from utils.serializers import serialize_command
-from utils.validators import require_admin_token
 
 control_bp = Blueprint("control", __name__, url_prefix="/api")
 
@@ -15,7 +15,7 @@ ONLINE_WINDOW_SECONDS = 20
 
 @control_bp.route("/device/control", methods=["POST"])
 def create_device_command():
-    auth_error = require_admin_token()
+    auth_error = require_admin()
     if auth_error:
         return auth_error
 

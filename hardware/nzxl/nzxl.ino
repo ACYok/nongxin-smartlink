@@ -98,6 +98,7 @@ unsigned long lastUploadTime = 0;          // 上次上传数据时间
 const long UPLOAD_INTERVAL = 5000;         // 上传间隔（5秒）
 bool isThresholdSynced = false;            // 阈值是否已从后端同步
 String deviceId = "Agri_IoT_001";         // 设备唯一ID（区分多设备）
+const char* DEVICE_KEY = "";               // 与后端 DEVICE_API_KEY 一致；留空表示不校验
 
 // -------------------------- 网页HTML模板 --------------------------
 String createWebPage() {
@@ -234,6 +235,7 @@ void fetchThresholdFromBackend() {
 
   HTTPClient http;
   http.begin(THRESHOLD_URL);
+  if (DEVICE_KEY[0] != '\0') http.addHeader("X-Device-Key", DEVICE_KEY);
   Serial.print("正在请求后端阈值：");
   Serial.println(THRESHOLD_URL);
 
@@ -296,6 +298,7 @@ void uploadDataToBackend() {
   http.begin(UPLOAD_URL);
   http.setTimeout(3000);
   http.addHeader("Content-Type", "application/json");  // 指定JSON格式
+  if (DEVICE_KEY[0] != '\0') http.addHeader("X-Device-Key", DEVICE_KEY);
 
   // 构建JSON数据
   StaticJsonDocument<1024> doc;
@@ -364,6 +367,7 @@ void fetchCommandsFromBackend() {
   HTTPClient http;
   http.setTimeout(3000);
   http.begin(url);
+  if (DEVICE_KEY[0] != '\0') http.addHeader("X-Device-Key", DEVICE_KEY);
 
   int httpCode = http.GET();
   if (httpCode != 200) {

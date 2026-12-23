@@ -5,8 +5,9 @@ from flask import Blueprint, jsonify, request
 from extensions import db
 from models import Threshold
 from utils.queries import get_latest_threshold
+from utils.security import require_admin
 from utils.serializers import serialize_threshold
-from utils.validators import is_percent_value, require_admin_token
+from utils.validators import is_percent_value
 
 threshold_bp = Blueprint("threshold", __name__, url_prefix="/api")
 
@@ -35,7 +36,7 @@ def get_threshold_history():
 
 @threshold_bp.route("/threshold/update", methods=["POST"])
 def update_threshold():
-    auth_error = require_admin_token()
+    auth_error = require_admin()
     if auth_error:
         return auth_error
 

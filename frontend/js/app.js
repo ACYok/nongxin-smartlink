@@ -15,6 +15,7 @@ import {
     restoreAdminToken,
     startClock,
     updateSideNavState,
+    verifySession,
 } from "./shell.js";
 import {
     applyCustomTrendRange,
@@ -65,6 +66,7 @@ let parkLoading = null;
 async function boot() {
     renderShell();
     if (!requireSession()) return;
+    if (!(await verifySession())) return;
 
     bindEvents();
     initPageModules();
