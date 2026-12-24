@@ -39,7 +39,7 @@ def _metric(avg_value, min_value, max_value):
     }
 
 
-def build_report(device_id=None, granularity="day", start_time=None, end_time=None):
+def build_report(device_id=None, granularity="day", start_time=None, end_time=None, device_ids=None):
     if start_time is None or end_time is None:
         default_start, default_end = default_range(granularity)
         start_time = start_time or default_start
@@ -70,6 +70,8 @@ def build_report(device_id=None, granularity="day", start_time=None, end_time=No
     )
     if device_id:
         sensor_query = sensor_query.filter(SensorData.device_id == device_id)
+    elif device_ids is not None:
+        sensor_query = sensor_query.filter(SensorData.device_id.in_(device_ids))
     sensor_rows = sensor_query.group_by(sensor_bucket).all()
 
     alert_bucket = period_expression(AlertEvent.started_at, granularity)
@@ -82,6 +84,8 @@ def build_report(device_id=None, granularity="day", start_time=None, end_time=No
     )
     if device_id:
         alert_query = alert_query.filter(AlertEvent.device_id == device_id)
+    elif device_ids is not None:
+        alert_query = alert_query.filter(AlertEvent.device_id.in_(device_ids))
     alert_rows = alert_query.group_by(alert_bucket).all()
 
     buckets = {}

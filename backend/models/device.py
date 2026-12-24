@@ -5,6 +5,7 @@ class Device(db.Model):
     __tablename__ = "devices"
 
     device_id = db.Column(db.String(50), primary_key=True)
+    owner_id = db.Column(db.Integer, nullable=True, index=True)
     display_name = db.Column(db.String(100), nullable=False)
     location = db.Column(db.String(120), nullable=True)
     note = db.Column(db.Text, nullable=True)

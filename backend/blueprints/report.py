@@ -1,6 +1,8 @@
 from flask import Blueprint, jsonify, request
 
+from utils.queries import get_device_record
 from utils.reports import build_report
+from utils.security import accessible_device_ids, require_device_access
 from utils.time_utils import format_dt, parse_dt
 
 report_bp = Blueprint("report", __name__, url_prefix="/api")
@@ -23,12 +25,20 @@ def get_report_summary():
         if granularity not in {"day", "month"}:
             return jsonify({"status": "error", "msg": "granularity 必须是 day 或 month"}), 400
 
+        device_ids = None
+        if device_id:
+            auth_error = require_device_access(get_device_record(device_id))
+            if auth_error:
+                return auth_error
+        else:
+            device_ids = accessible_device_ids()
+
         start_time = parse_dt(request.args.get("start_time"))
         end_time = parse_dt(request.args.get("end_time"))
         if start_time and end_time and start_time > end_time:
             return jsonify({"status": "error", "msg": "开始时间不能晚于结束时间"}), 400
 
-        report = build_report(device_id, granularity, start_time, end_time)
+        report = build_report(device_id, granularity, start_time, end_time, device_ids=device_ids)
         _validate_range(report["granularity"], report["start_time"], report["end_time"])
 
         return jsonify(

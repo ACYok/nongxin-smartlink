@@ -1797,3 +1797,26 @@ body[data-page]:not(.is-shell-ready) > .view-section {
     }
 }
 
+
+/* 设备绑定 */
+.btn[hidden] {
+    display: none;
+}
+
+.bind-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.bind-row .field {
+    flex: 1 1 220px;
+    min-width: 0;
+}
+
+.bind-box {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 16px;
+}

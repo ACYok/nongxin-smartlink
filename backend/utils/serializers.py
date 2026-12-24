@@ -9,6 +9,7 @@ def serialize_threshold(threshold):
         return None
 
     return {
+        "device_id": threshold.device_id,
         "soil_humidity_min": clamp_percent_float(threshold.soil_humidity_min),
         "soil_humidity_max": clamp_percent_float(threshold.soil_humidity_max),
         "env_temp_min": float(threshold.env_temp_min),
@@ -39,12 +40,14 @@ def serialize_sensor_row(row):
     }
 
 
-def serialize_device(device, sample_count=0, last_upload_time=None):
+def serialize_device(device, sample_count=0, last_upload_time=None, owner_username=None):
     if not device:
         return None
 
     return {
         "device_id": device.device_id,
+        "owner_id": device.owner_id,
+        "owner_username": owner_username,
         "display_name": device.display_name,
         "location": device.location or "",
         "note": device.note or "",

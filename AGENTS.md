@@ -88,7 +88,7 @@ docs: 补充 Git 提交规范
 
 - **`config.py`** — 用 `python-dotenv` 读取 `.env`，拼出 `SQLALCHEMY_DATABASE_URI`（mysql+pymysql）。同时暴露 `ADMIN_TOKEN`、`ADMIN_USERNAMES`、`DEVICE_API_KEY`、`CORS_ORIGINS`、`SECRET_KEY`、`FLASK_PORT`、`DEBUG`。
 - **`extensions.py`** — 唯一的 `db = SQLAlchemy()` 实例，避免循环导入。
-- **`models/`** — 6 张表：`SensorData`、`Threshold`、`Device`、`AlertEvent`、`User`、`DeviceCommand`。均在 `__init__.py` 导出。
+- **`models/`** — 6 张表：`SensorData`、`Threshold`、`Device`、`AlertEvent`、`User`、`DeviceCommand`。均在 `__init__.py` 导出；`Device.owner_id` 表示设备归属账号（空为未绑定），`Threshold.device_id` 表示设备专属阈值（空为遗留全局默认）。
 - **`blueprints/`** — 每个资源一个蓝图，`url_prefix="/api"`，在 `blueprints/__init__.py` 的 `register_blueprints` 中统一注册：`upload` / `threshold` / `device` / `alert` / `data` / `auth` / `control` / `esp32` / `report`。
 - **`utils/`** — 纯函数层：`alerts`（阈值判定 + 告警同步）、`queries`（查询构造与聚合）、`serializers`（模型→dict，统一做百分数 clamp 与 `format_dt`）、`validators`（数值校验与 clamp）、`security`（登录 token、管理员与设备密钥鉴权）、`time_utils`（`format_dt`/`parse_dt`）、`commands`（指令入队/领取/回执/惰性过期）、`reports`（日/月分桶聚合）。
 
@@ -98,9 +98,16 @@ docs: 补充 Git 提交规范
 
 ## 关键机制（跨文件才能看全）
 
-### 阈值是「追加式」而非覆盖
+### 阈值是「追加式」且按设备独立
 
-`POST /api/threshold/update` 每次**新增**一条 `Threshold` 记录（不更新旧行），`utils/queries.py` 的 `get_latest_threshold()` 取 `id.desc()` 第一条作为当前生效阈值。因此 `thresholds` 表保留完整变更历史，前端「阈值变更历史」面板读 `/api/threshold/history`。写阈值要求 `min < max` 且百分数字段在 0–100 内。
+`POST /api/threshold/update` 每次**新增**一条 `Threshold` 记录（不更新旧行），并按 `device_id` 区分设备；`utils/queries.py` 的 `get_latest_threshold(device_id)` 按「设备专属最新 → 遗留全局最新（`device_id IS NULL`）→ 无」解析当前生效阈值。前端「阈值变更历史」面板读 `/api/threshold/history?device_id=`；写阈值要求 `min < max` 且百分数字段在 0–100 内，并要求请求体带 `device_id` 且当前用户是设备所属账号或管理员。
+
+### 设备归属与数据隔离
+
+- `devices.owner_id` 为唯一归属；普通用户只能看到/操作 `owner_id == 当前用户` 的设备，管理员（`ADMIN_USERNAMES` 或有效 `X-Admin-Token` 的已登录请求）可见全部设备（含未绑定）。`utils/security.py` 的 `can_access_device` / `require_device_access` / `accessible_device_ids` 是统一判定入口。
+- 绑定走 `POST /api/devices/bind {device_id}`（设备必须已存在且未绑定，否则 404/409）；解绑走 `POST /api/devices/<device_id>/unbind`（所属账号或管理员，未绑定 409），只清空 `owner_id`，历史数据保留。普通用户写操作（控制/档案/阈值）按归属放行，不再要求管理员。
+- 列表类接口（data/alert/report/status 等）未传 `device_id` 时用 `accessible_device_ids()` 限定范围；设备列表只来自 `devices` 表，不拼接仅在 `sensor_data` 中出现的孤儿 `device_id`。
+- `database/migrations/v1.0.3.sql` 增加 `devices.owner_id` 与 `thresholds.device_id` 及索引；旧固件 `nzxl.ino` 的启动阈值 URL 已带 `?device_id=`。
 
 ### 告警的生成与「解除」都在上传路径内完成
 
@@ -116,9 +123,9 @@ docs: 补充 Git 提交规范
 | 用途 | 存储 key（localStorage） | 请求头 | 来源 | 保护范围 |
 | --- | --- | --- | --- | --- |
 | 登录鉴权 | `agri_iot_auth_token`（`auth.js` 的 `AUTH_TOKEN_KEY`） | `X-Auth-Token` | `POST /api/auth/login|register` 返回 | 除 `/api/auth/login`、`/api/auth/register` 与设备接口外的全部 `/api/*` |
-| 管理员写操作 | `agri_iot_admin_token`（`frontend/js/config.js` 的 `TOKEN_STORAGE_KEY`） | `X-Admin-Token` | 后端 `.env` 的 `ADMIN_TOKEN` 或 `ADMIN_USERNAMES` 中的用户名 | 阈值更新、设备控制、设备档案更新 |
+| 设备写操作与管理员 | `agri_iot_admin_token`（`frontend/js/config.js` 的 `TOKEN_STORAGE_KEY`） | `X-Admin-Token` | 后端 `.env` 的 `ADMIN_TOKEN` 或 `ADMIN_USERNAMES` 中的用户名 | 普通用户按设备归属可改自己的设备；管理员（用户名或令牌）可操作全部设备的控制、设备档案、阈值、解绑 |
 
-登录 token 用 `itsdangerous.URLSafeTimedSerializer`（`SECRET_KEY` 签名、7 天有效期、salt `"agri-iot-auth"`）签发，校验逻辑集中在 `utils/security.py`。`app.py` 的 `before_request`（`enforce_api_auth`）对 `/api/*` 统一校验：`OPTIONS` 预检直接放行；`/api/esp32/upload`、`/api/esp32/commands`、`/api/threshold/get` 走设备密钥（配置 `DEVICE_API_KEY` 后要求 `X-Device-Key`，未配置则不强制；`threshold/get` 同时接受登录 token）。其余接口缺少/过期/无效 token 均返回 401。写接口调用 `require_admin()`：当前登录用户名在 `ADMIN_USERNAMES` 中，或 `X-Admin-Token` 与 `ADMIN_TOKEN` 常量时间匹配；两者都未配置时写操作一律 403。`ADMIN_USERNAMES` 中的用户名在 `users` 非空时禁止公开注册。
+登录 token 用 `itsdangerous.URLSafeTimedSerializer`（`SECRET_KEY` 签名、7 天有效期、salt `"agri-iot-auth"`）签发，校验逻辑集中在 `utils/security.py`。`app.py` 的 `before_request`（`enforce_api_auth`）对 `/api/*` 统一校验：`OPTIONS` 预检直接放行；`/api/esp32/upload`、`/api/esp32/commands`、`/api/threshold/get` 走设备密钥（配置 `DEVICE_API_KEY` 后要求 `X-Device-Key`，未配置则不强制；`threshold/get` 同时接受登录 token）。其余接口缺少/过期/无效 token 均返回 401。设备写接口（阈值更新、设备控制、设备档案更新、解绑）调用 `require_device_access()`：登录用户名在 `ADMIN_USERNAMES` 中、或 `X-Admin-Token` 与 `ADMIN_TOKEN` 常量时间匹配的管理员可操作全部设备，普通用户仅能操作自己 `owner_id` 对应的设备；越权 403，设备不存在 404。`ADMIN_USERNAMES` 中的用户名在 `users` 非空时禁止公开注册。
 
 前端 `frontend/js/api.js` 对所有请求附带 `X-Auth-Token`，只有 `apiSend` 附带 `X-Admin-Token`；收到 401 时清理本地会话并跳转 `login.html`（5xx/网络错误不清理）。`shell.js` 的 `verifySession()` 在控制台启动时调用 `/api/auth/me` 校验会话。CORS 仅放行 `CORS_ORIGINS` 中的来源（默认 `http://127.0.0.1:8000,http://localhost:8000`）。
 
@@ -127,7 +134,7 @@ docs: 补充 Git 提交规范
 - 下行指令走独立轮询 `GET /api/esp32/commands`，指令存 `device_commands`，60 秒未领取/未回执由读接口惰性置为 `expired`。
 - 执行器状态（`light_state` / `control_mode`）只存 `devices` 最新值，由上传带回；`/api/device/status` 的 `online` 用 `devices.last_heard_at`（上传或指令轮询任一）≤ 20 秒判定。
 - 新设备 `Agri_IoT_002` 使用 `set_led` / `set_fan` / `set_pump`（`auto` / `manual` / `off`，手动时带 0–100 的 `brightness` / `speed`）；三路执行器最新状态存 `devices` 的 `led_mode` / `led_brightness` / `fan_mode` / `fan_speed` / `pump_mode` / `pump_speed` / `actuator_updated_at`，只做实时展示、不入历史。
-- `POST /api/device/control` 是管理员写操作；`set_light` 的手动模式前置校验只对没有 `led_mode` 的旧设备保留；离线时返回 409。
+- `POST /api/device/control` 是设备所属账号或管理员写操作；`set_light` 的手动模式前置校验只对没有 `led_mode` 的旧设备保留；离线时返回 409。
 - 报表走 `GET /api/report/summary`，按服务器本地自然日/自然月分桶；CSV 由前端生成（UTF-8 BOM）。
 - 页内告警提醒纯前端：10 秒轮询 `/api/alerts?status=active`，已读 id 存 `localStorage` 的 `agri_iot_seen_alert_ids`。
 
@@ -137,12 +144,13 @@ docs: 补充 Git 提交规范
 - `js/app.js` 是控制台入口（注入外壳、绑定事件、局部导航 `navigateTo`、启动与 `visibilitychange` 处理）；`js/config.js` 集中 `API_BASE`、localStorage key、轮询常量与指标元数据；`js/state.js` 为共享状态（含 `state.page`）；`js/api.js` 请求层；`js/ui.js` 通用工具；页面逻辑按职责拆为 `dashboard.js`（主区域/控制/阈值与设备档案/自动刷新）、`trend.js`（ECharts 趋势图与范围/精度控件）、`alerts.js`、`report.js`、`config-page.js`、`box.js`（种植箱三维场景、HUD 与指标卡、点击执行器控制面板）；`js/three-loader.js` 负责 Three.js 0.137 / OrbitControls 的 CDN 懒加载，供园区页与种植箱页共用。依赖方向单向：`config → state/ui/api → trend/alerts/report/config-page → dashboard → box/shell → app`。`box.js` 不自己轮询，复用 `dashboard.js` 的全局刷新循环，通过 `state.realtime` / `state.alerts` / `state.latestCommand` 与 `agri:dashboard-updated` 事件同步，指令下发复用 `dashboard.js` 的 `sendCommand()`。
 - 后端地址只定义在 `frontend/js/config.js` 的 `API_BASE`（默认 `http://127.0.0.1:5000/api`，可用 `window.AGRI_API_BASE` 在页面加载模块前覆盖），`app.js` 与 `auth.js` 共用。
 - `config.js` 的 `METRICS` 数组定义了五项指标（四项原指标 + CO₂）的元数据（label/颜色/单位/小数位/坐标轴/表盘上限），与后端 `SensorData` 字段一一对应；新增指标需前后端同步。
+- 设备绑定：`main.html` 的 `#bind-device-panel` 在无设备时显示；`config.html` 设备档案页的 `#device-bind-id` / `#device-bind-btn` / `#device-unbind-btn` 提供绑定/解绑与所属账号展示（`dashboard.js` 的 `bindDevice()` / `unbindDevice()`）。阈值读写与园区页阈值请求都携带当前选中设备的 `device_id`。
 - 登录门控：`shell.js` 的 `requireSession()` 检查 `localStorage` 的 `agri_iot_session` + `agri_iot_auth_token`，缺失则重定向回 `login.html`。
 - 轮询（5 秒仪表盘刷新、10 秒告警轮询、5 秒指令轮询）在 `document.hidden` 时跳过，切回前台立即补一次刷新。
 
 ## 其他
 
-- `database/agri_iot.sql` 是建表 + 示例数据的完整快照（约 270KB）；后端 `db.create_all()` 可自建表，但历史/示例数据需靠该 SQL 导入。
+- `database/agri_iot.sql` 是建表 + 示例数据的完整快照（约 270KB）；后端 `db.create_all()` 可自建表，但历史/示例数据需靠该 SQL 导入，已有数据库升级需执行 `database/migrations/v1.0.3.sql`（在 v1.0.1/v1.0.2 之后）。
 - `backend/static/` 与 `backend/templates/` 目前为空目录（早期结构残留，未使用）。
 - 设备「在线」判定在 `device.py` 的 `/api/device/status`：`devices.last_heard_at`（上传或指令轮询）距今 ≤ 20 秒视为在线，与硬件 5 秒上报周期对应。
 - 时间字段双轨制：`sensor_data.timestamp` 是设备上报的 Unix 时间戳，`server_time` 是后端接收时间；查询/过滤/聚合一律用 `server_time`。

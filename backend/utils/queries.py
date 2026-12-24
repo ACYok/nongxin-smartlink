@@ -34,10 +34,12 @@ def granularity_label(seconds):
     return str(seconds)
 
 
-def build_sensor_query(device_id=None):
+def build_sensor_query(device_id=None, device_ids=None):
     query = SensorData.query
     if device_id:
         query = query.filter(SensorData.device_id == device_id)
+    elif device_ids is not None:
+        query = query.filter(SensorData.device_id.in_(device_ids))
     return query
 
 
@@ -51,8 +53,16 @@ def apply_time_filters(query, hours=None, start_time=None, end_time=None):
     return query
 
 
-def get_latest_threshold():
-    return Threshold.query.order_by(Threshold.id.desc()).first()
+def get_latest_threshold(device_id=None):
+    if device_id:
+        threshold = (
+            Threshold.query.filter_by(device_id=device_id)
+            .order_by(Threshold.id.desc())
+            .first()
+        )
+        if threshold:
+            return threshold
+    return Threshold.query.filter(Threshold.device_id.is_(None)).order_by(Threshold.id.desc()).first()
 
 
 def get_or_create_device(device_id):
@@ -92,9 +102,13 @@ def build_history_rows(
     end_time=None,
     granularity="raw",
     limit=200,
+    device_ids=None,
 ):
     base_query = apply_time_filters(
-        build_sensor_query(device_id), hours=hours, start_time=start_time, end_time=end_time
+        build_sensor_query(device_id, device_ids=device_ids),
+        hours=hours,
+        start_time=start_time,
+        end_time=end_time,
     )
 
     span_seconds = 0
@@ -147,8 +161,8 @@ def build_history_rows(
     return rows, granularity_label(bucket_seconds)
 
 
-def get_sensor_summary(device_id=None, hours=None, start_time=None, end_time=None):
-    base_query = build_sensor_query(device_id)
+def get_sensor_summary(device_id=None, hours=None, start_time=None, end_time=None, device_ids=None):
+    base_query = build_sensor_query(device_id, device_ids=device_ids)
     base_query = apply_time_filters(base_query, hours=hours, start_time=start_time, end_time=end_time)
 
     aggregates = (

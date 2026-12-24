@@ -104,7 +104,7 @@ def upload_sensor_data():
         )
         db.session.add(new_data)
 
-        latest_threshold = get_latest_threshold()
+        latest_threshold = get_latest_threshold(data["device_id"])
         active_alerts = build_alerts(new_data, latest_threshold)
         sync_alert_events(data["device_id"], active_alerts, new_data.server_time)
 

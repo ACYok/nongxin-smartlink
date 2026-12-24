@@ -17,7 +17,6 @@ WebServer server(80);                   // 原有Web服务器端口80
 const char* BACKEND_IP = "10.191.39.225";  // 后端电脑/服务器的局域网IP
 const int BACKEND_PORT = 5000;             // 后端端口（默认5000）
 String UPLOAD_URL = "http://" + String(BACKEND_IP) + ":" + String(BACKEND_PORT) + "/api/esp32/upload";
-String THRESHOLD_URL = "http://" + String(BACKEND_IP) + ":" + String(BACKEND_PORT) + "/api/threshold/get";
 
 // -------------------------- 模块参数配置 --------------------------
 // OLED屏幕设置（128x64，I2C协议）
@@ -233,11 +232,13 @@ void fetchThresholdFromBackend() {
     return;
   }
 
+  String thresholdUrl = String("http://") + String(BACKEND_IP) + ":" + String(BACKEND_PORT)
+                        + "/api/threshold/get?device_id=" + deviceId;
   HTTPClient http;
-  http.begin(THRESHOLD_URL);
+  http.begin(thresholdUrl);
   if (DEVICE_KEY[0] != '\0') http.addHeader("X-Device-Key", DEVICE_KEY);
   Serial.print("正在请求后端阈值：");
-  Serial.println(THRESHOLD_URL);
+  Serial.println(thresholdUrl);
 
   int httpCode = http.GET();
   if (httpCode == 200) {
@@ -245,7 +246,7 @@ void fetchThresholdFromBackend() {
     Serial.println("后端阈值响应：" + response);
 
     // 解析JSON格式的阈值数据
-    StaticJsonDocument<256> doc;
+    StaticJsonDocument<1024> doc;
     DeserializationError error = deserializeJson(doc, response);
     
     if (!error && doc["status"] == "success") {
@@ -332,7 +333,7 @@ void uploadDataToBackend() {
     Serial.println("✅ 数据上传成功，后端响应：" + response);
 
     // 解析后端返回的最新阈值（上传数据时同步）
-    StaticJsonDocument<512> resDoc;
+    StaticJsonDocument<1024> resDoc;
     DeserializationError error = deserializeJson(resDoc, response);
     if (!error && resDoc["status"] == "success") {
       JsonObject threshold = resDoc["current_threshold"];

@@ -1,28 +1,51 @@
 from flask import Blueprint, jsonify, request
 
-from models import SensorData
+from models import Device, SensorData
 from utils.alerts import build_alerts
 from utils.queries import (
     build_history_rows,
     build_sensor_query,
+    get_device_record,
     get_latest_threshold,
     get_sensor_summary,
 )
+from utils.security import accessible_device_ids, require_device_access
 from utils.serializers import serialize_sensor_row
 from utils.time_utils import format_dt, parse_dt
 
 data_bp = Blueprint("data", __name__, url_prefix="/api")
 
 
+def _resolve_scope():
+    device_id = request.args.get("device_id", type=str)
+    if device_id:
+        device = get_device_record(device_id)
+        auth_error = require_device_access(device)
+        if auth_error:
+            return None, None, auth_error
+        return device_id, None, None
+
+    ids = accessible_device_ids()
+    if ids is None:
+        ids = [row.device_id for row in Device.query.with_entities(Device.device_id).all()]
+    return None, ids, None
+
+
 @data_bp.route("/data/realtime", methods=["GET"])
 def get_realtime_data():
     try:
-        device_id = request.args.get("device_id", type=str)
-        latest_data = build_sensor_query(device_id).order_by(SensorData.server_time.desc()).first()
+        device_id, device_ids, auth_error = _resolve_scope()
+        if auth_error:
+            return auth_error
+        latest_data = (
+            build_sensor_query(device_id, device_ids=device_ids)
+            .order_by(SensorData.server_time.desc())
+            .first()
+        )
         if not latest_data:
             return jsonify({"status": "error", "msg": "暂无实时数据"}), 404
 
-        latest_threshold = get_latest_threshold()
+        latest_threshold = get_latest_threshold(latest_data.device_id)
         alert_list = build_alerts(latest_data, latest_threshold)
 
         return jsonify(
@@ -42,7 +65,9 @@ def get_realtime_data():
 @data_bp.route("/data/history", methods=["GET"])
 def get_history_data():
     try:
-        device_id = request.args.get("device_id", type=str)
+        device_id, device_ids, auth_error = _resolve_scope()
+        if auth_error:
+            return auth_error
         limit = max(1, min(request.args.get("limit", 200, type=int), 2000))
         hours = request.args.get("hours", type=int)
         start_time = parse_dt(request.args.get("start_time"))
@@ -56,6 +81,7 @@ def get_history_data():
             end_time=end_time,
             granularity=granularity,
             limit=limit,
+            device_ids=device_ids,
         )
 
         return jsonify(
@@ -89,7 +115,9 @@ def get_history_data():
 @data_bp.route("/data/summary", methods=["GET"])
 def get_data_summary():
     try:
-        device_id = request.args.get("device_id", type=str)
+        device_id, device_ids, auth_error = _resolve_scope()
+        if auth_error:
+            return auth_error
         hours = request.args.get("hours", type=int)
         start_time = parse_dt(request.args.get("start_time"))
         end_time = parse_dt(request.args.get("end_time"))
@@ -101,6 +129,7 @@ def get_data_summary():
             hours=hours,
             start_time=start_time,
             end_time=end_time,
+            device_ids=device_ids,
         )
 
         return jsonify(

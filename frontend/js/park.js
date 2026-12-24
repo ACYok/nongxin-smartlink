@@ -185,7 +185,7 @@
             const [realtime, status, threshold] = await Promise.all([
                 fetchData("/data/realtime", { device_id: deviceId }).catch(() => null),
                 fetchData("/device/status", { device_id: deviceId }).catch(() => null),
-                fetchData("/threshold/get").catch(() => null),
+                fetchData("/threshold/get", { device_id: deviceId }).catch(() => null),
             ]);
 
             latest = realtime || null;

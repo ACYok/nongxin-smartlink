@@ -3,9 +3,9 @@ from datetime import datetime
 from flask import Blueprint, jsonify, request
 
 from extensions import db
-from models import Device
 from utils.commands import enqueue_command, validate_command
-from utils.security import require_admin
+from utils.queries import get_device_record
+from utils.security import require_device_access
 from utils.serializers import serialize_command
 
 control_bp = Blueprint("control", __name__, url_prefix="/api")
@@ -15,10 +15,6 @@ ONLINE_WINDOW_SECONDS = 20
 
 @control_bp.route("/device/control", methods=["POST"])
 def create_device_command():
-    auth_error = require_admin()
-    if auth_error:
-        return auth_error
-
     if not request.is_json:
         return jsonify({"status": "error", "msg": "请发送 JSON 格式数据"}), 400
 
@@ -30,13 +26,14 @@ def create_device_command():
     if not device_id:
         return jsonify({"status": "error", "msg": "缺少 device_id"}), 400
 
+    device = get_device_record(device_id)
+    auth_error = require_device_access(device)
+    if auth_error:
+        return auth_error
+
     error = validate_command(command, params)
     if error:
         return jsonify({"status": "error", "msg": error}), 400
-
-    device = Device.query.filter_by(device_id=device_id).first()
-    if not device:
-        return jsonify({"status": "error", "msg": "设备不存在"}), 404
 
     now = datetime.now()
     if not device.last_heard_at or (now - device.last_heard_at).total_seconds() > ONLINE_WINDOW_SECONDS:

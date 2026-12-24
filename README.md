@@ -88,6 +88,9 @@ mysql -u root -p -e "CREATE DATABASE agri_iot CHARACTER SET utf8mb4 COLLATE utf8
 
 # 导入表结构与示例数据
 mysql -u root -p agri_iot < database/agri_iot.sql
+
+# 升级已有数据库（新增设备归属与按设备阈值字段）
+mysql -u root -p agri_iot < database/migrations/v1.0.3.sql
 ```
 
 ### 2. 启动后端
@@ -194,8 +197,8 @@ pio run -d hardware/bangbangargo -t upload
 | 表名 | 说明 | 关键字段 |
 | --- | --- | --- |
 | `sensor_data` | 传感器历史数据 | `device_id`、`soil_humidity`、`env_temperature`、`env_humidity`、`brightness`、`co2_ppm`（可空）、`timestamp`、`server_time` |
-| `thresholds` | 阈值配置（追加式，历史可追溯） | 土壤/温度/湿度上下限、`brightness_min`、`brightness_max`、`co2_min`、`co2_max`、`pump_max_run_seconds`、`pump_cooldown_seconds`、`updated_time` |
-| `devices` | 设备档案与最新状态 | `device_id`、档案字段、`light_state`/`control_mode`（旧设备）、`led_mode`/`led_brightness`/`fan_mode`/`fan_speed`/`pump_mode`/`pump_speed`/`actuator_updated_at`、`last_heard_at` |
+| `thresholds` | 阈值配置（追加式、按设备独立，历史可追溯） | `device_id`（为空表示遗留全局默认）、土壤/温度/湿度上下限、`brightness_min`、`brightness_max`、`co2_min`、`co2_max`、`pump_max_run_seconds`、`pump_cooldown_seconds`、`updated_time` |
+| `devices` | 设备档案与最新状态 | `device_id`、`owner_id`（所属账号，空为未绑定）、档案字段、`light_state`/`control_mode`（旧设备）、`led_mode`/`led_brightness`/`fan_mode`/`fan_speed`/`pump_mode`/`pump_speed`/`actuator_updated_at`、`last_heard_at` |
 | `device_commands` | 下行指令队列 | `device_id`、`command`、`params`、`status`、`created_at`/`delivered_at`/`executed_at`、`expires_at`、`result` |
 | `alert_events` | 告警事件 | `metric`、`direction`、`message`、`current_value`、`threshold_value`、`status`、`started_at`/`resolved_at` |
 | `users` | 登录账号 | `username`（唯一）、`password_hash`、`created_at`、`last_login_at` |
@@ -208,7 +211,7 @@ pio run -d hardware/bangbangargo -t upload
 - 光照强度 ≤ `brightness_min`（补光下限）；
 - CO₂ 浓度 > `co2_max`（仅上限告警；`co2_ppm` 为 `null` 时跳过，并解除已有 CO₂ 告警）。
 
-阈值每次更新都新增一条记录（而非覆盖），保留完整变更历史供前端「阈值变更历史」面板展示；序列化层对新增列 `null` 值兜底。
+阈值每次更新都新增一条记录（而非覆盖），并按设备区分：优先取该设备最新的专属阈值，没有则回退到遗留全局阈值（`device_id` 为空的最新一条）；因此每台设备可单独设置阈值并保留各自的变更历史。序列化层对新增列 `null` 值兜底。
 
 ### 下行指令
 
@@ -239,10 +242,25 @@ pio run -d hardware/bangbangargo -t upload
 ### 鉴权规则
 
 - 除 `/api/auth/login`、`/api/auth/register` 与设备接口（`/api/esp32/*`、`/api/threshold/get`）外，所有 `/api/*` 接口都需要请求头 `X-Auth-Token`；缺失、过期或无效返回 401。
-- 写操作（阈值更新、设备控制、设备档案更新）需要管理员身份：登录用户名在 `ADMIN_USERNAMES` 中，或请求头 `X-Admin-Token` 与 `ADMIN_TOKEN` 一致；两者都未配置时写操作返回 403。
+- 设备相关写操作（阈值更新、设备控制、设备档案更新、解绑）需要设备所属账号或管理员身份；管理员身份由登录用户名在 `ADMIN_USERNAMES` 中，或请求头 `X-Admin-Token` 与 `ADMIN_TOKEN` 一致判定。普通用户此前不能调用写接口，现在仅按设备归属放行。
 - 前端启动时会调用 `/api/auth/me` 校验 token；任意接口返回 401 会自动清理本地会话并跳回登录页。`X-Admin-Token` 只在写请求中发送。
 - 配置 `DEVICE_API_KEY` 后，ESP32 上传 / 取指令 / 读取阈值必须携带 `X-Device-Key`；未配置时保持兼容（两套固件需设置相同的 `DEVICE_KEY` 并重新烧录）。
 - `CORS_ORIGINS` 控制允许访问后端的前端来源，默认仅 `http://127.0.0.1:8000,http://localhost:8000`；通过局域网 IP 或其他端口访问前端时需在 `backend/.env` 中追加来源（或设为 `*`）。
+
+### 设备绑定与数据隔离
+
+- 一个账号可绑定多台设备，一台设备只能绑定一个账号；绑定后首页、趋势、报表、告警、控制、阈值只针对自己名下的设备。
+- 普通用户在控制台输入设备 ID 绑定（设备需已通电并至少上报过一次）；解绑后设备回到未绑定状态，历史数据仍按设备保留。
+- 管理员（`ADMIN_USERNAMES` 或有效 `X-Admin-Token` 的已登录请求）可查看全部设备（含未绑定），并可控制、修改档案/阈值、解绑任意设备。
+- 仅靠 `X-Admin-Token` 且没有登录会话的请求仍返回 401；`X-Admin-Token` 只对已登录用户提升权限。
+- 列表类接口未传 `device_id` 时，普通用户只查询自己名下的设备；管理员查询全部。
+
+| 接口 | 方法 | 说明 |
+| --- | --- | --- |
+| `/api/devices/bind` | POST | 绑定设备，body `{device_id}`；设备不存在 404，已绑定当前账号/其他账号 409 |
+| `/api/devices/<device_id>/unbind` | POST | 解绑设备，需设备所属账号或管理员；未绑定设备 409 |
+| `/api/threshold/get`、`/api/threshold/history` | GET | 可选 `?device_id=`，按设备读取有效阈值与阈值历史；不传时返回遗留全局阈值 |
+| `/api/threshold/update` | POST | 阈值更新需带 `device_id`，设备所属账号或管理员可操作 |
 
 注册/登录取值成功的返回结构：
 

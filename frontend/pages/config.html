@@ -97,6 +97,20 @@
 
                         <div class="device-meta" id="device-meta"></div>
 
+                        <div class="bind-box">
+                            <p class="control-meta" id="device-owner">所属账号：--</p>
+                            <div class="bind-row">
+                                <label class="field">
+                                    <span>绑定设备</span>
+                                    <input id="device-bind-id" type="text" maxlength="50" placeholder="输入设备 ID，例如 Agri_IoT_002">
+                                </label>
+                                <button id="device-bind-btn" class="btn btn-ghost" type="button">绑定设备</button>
+                            </div>
+                            <div class="button-row">
+                                <button id="device-unbind-btn" class="btn btn-ghost" type="button" hidden>解绑当前设备</button>
+                            </div>
+                        </div>
+
                         <div class="form-stack">
                             <label class="field">
                                 <span>显示名称</span>

@@ -5,6 +5,7 @@ class Threshold(db.Model):
     __tablename__ = "thresholds"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    device_id = db.Column(db.String(50), nullable=True, index=True)
     soil_humidity_min = db.Column(db.Numeric(5, 1), default=30.0)
     soil_humidity_max = db.Column(db.Numeric(5, 1), default=70.0)
     env_temp_min = db.Column(db.Numeric(5, 1), default=10.0)

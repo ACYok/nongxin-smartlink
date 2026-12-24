@@ -4,8 +4,8 @@ from flask import Blueprint, jsonify, request
 
 from extensions import db
 from models import Threshold
-from utils.queries import get_latest_threshold
-from utils.security import require_admin
+from utils.queries import get_device_record, get_latest_threshold
+from utils.security import current_user, require_device_access
 from utils.serializers import serialize_threshold
 from utils.validators import is_percent_value
 
@@ -15,7 +15,13 @@ threshold_bp = Blueprint("threshold", __name__, url_prefix="/api")
 @threshold_bp.route("/threshold/get", methods=["GET"])
 def get_threshold():
     try:
-        latest_threshold = get_latest_threshold()
+        device_id = request.args.get("device_id", type=str)
+        if device_id and current_user() is not None:
+            auth_error = require_device_access(get_device_record(device_id))
+            if auth_error:
+                return auth_error
+
+        latest_threshold = get_latest_threshold(device_id)
         if not latest_threshold:
             return jsonify({"status": "error", "msg": "阈值配置不存在"}), 404
 
@@ -27,8 +33,17 @@ def get_threshold():
 @threshold_bp.route("/threshold/history", methods=["GET"])
 def get_threshold_history():
     try:
+        device_id = request.args.get("device_id", type=str)
         limit = max(1, min(request.args.get("limit", 10, type=int), 100))
-        rows = Threshold.query.order_by(Threshold.id.desc()).limit(limit).all()
+        query = Threshold.query
+        if device_id:
+            auth_error = require_device_access(get_device_record(device_id))
+            if auth_error:
+                return auth_error
+            query = query.filter(Threshold.device_id == device_id)
+        else:
+            query = query.filter(Threshold.device_id.is_(None))
+        rows = query.order_by(Threshold.id.desc()).limit(limit).all()
         return jsonify({"status": "success", "data": [serialize_threshold(row) for row in rows]}), 200
     except Exception as exc:
         return jsonify({"status": "error", "msg": f"查询失败: {exc}"}), 500
@@ -36,16 +51,13 @@ def get_threshold_history():
 
 @threshold_bp.route("/threshold/update", methods=["POST"])
 def update_threshold():
-    auth_error = require_admin()
-    if auth_error:
-        return auth_error
-
     try:
         if not request.is_json:
             return jsonify({"status": "error", "msg": "请发送 JSON 格式数据"}), 400
 
         data = request.get_json()
         required_fields = [
+            "device_id",
             "soil_humidity_min",
             "soil_humidity_max",
             "env_temp_min",
@@ -61,6 +73,14 @@ def update_threshold():
         ]
         if not all(field in data for field in required_fields):
             return jsonify({"status": "error", "msg": f"缺少阈值字段: {required_fields}"}), 400
+
+        device_id = str(data["device_id"] or "").strip()
+        if not device_id:
+            return jsonify({"status": "error", "msg": "缺少 device_id"}), 400
+
+        auth_error = require_device_access(get_device_record(device_id))
+        if auth_error:
+            return auth_error
 
         if data["soil_humidity_min"] >= data["soil_humidity_max"]:
             return jsonify({"status": "error", "msg": "土壤湿度最小值必须小于最大值"}), 400
@@ -90,6 +110,7 @@ def update_threshold():
             return jsonify({"status": "error", "msg": "补光上限必须在 0 到 100 之间"}), 400
 
         new_threshold = Threshold(
+            device_id=device_id,
             soil_humidity_min=data["soil_humidity_min"],
             soil_humidity_max=data["soil_humidity_max"],
             env_temp_min=data["env_temp_min"],

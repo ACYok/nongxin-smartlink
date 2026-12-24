@@ -1,6 +1,8 @@
 from flask import Blueprint, jsonify, request
 
 from models import AlertEvent
+from utils.queries import get_device_record
+from utils.security import accessible_device_ids, require_device_access
 from utils.serializers import serialize_alert
 
 alert_bp = Blueprint("alert", __name__, url_prefix="/api")
@@ -15,7 +17,14 @@ def get_alerts():
 
         query = AlertEvent.query
         if device_id:
+            auth_error = require_device_access(get_device_record(device_id))
+            if auth_error:
+                return auth_error
             query = query.filter(AlertEvent.device_id == device_id)
+        else:
+            ids = accessible_device_ids()
+            if ids is not None:
+                query = query.filter(AlertEvent.device_id.in_(ids))
         if status in {"active", "resolved"}:
             query = query.filter(AlertEvent.status == status)
 

@@ -37,6 +37,24 @@
                     <div class="hero-badges" id="hero-badges"></div>
                 </section>
 
+                <!-- 绑定设备 -->
+                <section class="panel bind-panel reveal" id="bind-device-panel" hidden>
+                    <div class="section-head">
+                        <div>
+                            <p class="section-eyebrow">DEVICE BINDING</p>
+                            <h2>绑定设备</h2>
+                        </div>
+                    </div>
+                    <p class="modal-text">输入设备外壳上的设备 ID，绑定后即可查看并控制你的设备。</p>
+                    <div class="bind-row">
+                        <label class="field">
+                            <span>设备 ID</span>
+                            <input id="bind-device-id" type="text" maxlength="50" placeholder="例如 Agri_IoT_002">
+                        </label>
+                        <button id="bind-device-btn" class="btn btn-primary" type="button">绑定设备</button>
+                    </div>
+                </section>
+
                 <!-- 实时指标卡 -->
                 <section class="metrics-grid" id="metrics-grid"></section>
             </section>

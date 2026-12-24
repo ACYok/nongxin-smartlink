@@ -93,7 +93,49 @@ export async function loadDevices() {
     }
 }
 
+function updateBindPanel() {
+    const panel = document.getElementById("bind-device-panel");
+    if (panel) panel.hidden = state.devices.length > 0;
+}
+
+export async function bindDevice(deviceId) {
+    const id = String(deviceId || "").trim();
+    if (!id) {
+        showToast("请输入设备 ID", "error");
+        return false;
+    }
+    try {
+        const payload = await apiSend("/devices/bind", "POST", { device_id: id });
+        const boundId = payload.data?.device_id || id;
+        state.selectedDeviceId = boundId;
+        await loadDevices();
+        await refreshDashboard();
+        showToast("设备绑定成功");
+        return true;
+    } catch (error) {
+        showToast(error.message, "error");
+        return false;
+    }
+}
+
+export async function unbindDevice() {
+    if (!state.selectedDeviceId) {
+        showToast("当前没有选中的设备", "error");
+        return;
+    }
+    if (!window.confirm(`确定解绑设备 ${state.selectedDeviceId} 吗？`)) return;
+    try {
+        await apiSend(`/devices/${encodeURIComponent(state.selectedDeviceId)}/unbind`, "POST", {});
+        await loadDevices();
+        await refreshDashboard();
+        showToast("设备已解绑");
+    } catch (error) {
+        showToast(error.message, "error");
+    }
+}
+
 export function renderDeviceSelect() {
+    updateBindPanel();
     const select = document.getElementById("device-select");
     select.innerHTML = "";
 
@@ -159,8 +201,8 @@ export async function refreshDashboard({ silent = false } = {}) {
     const [status, realtime, threshold, thresholdHistory, history, alertHistory] = await Promise.all([
         apiGet("/device/status", params),
         apiGet("/data/realtime", params),
-        apiGet("/threshold/get"),
-        apiGet("/threshold/history", { limit: 8 }),
+        apiGet("/threshold/get", params),
+        apiGet("/threshold/history", { ...params, limit: 8 }),
         historyParams ? apiGet("/data/history", historyParams) : skipped,
         apiGet("/alerts", { ...params, limit: 10, status: state.alertStatusFilter }),
     ]);
@@ -609,6 +651,17 @@ function renderDeviceProfile(device) {
     document.getElementById("device-note").value = device?.note || "";
     document.getElementById("device-enabled").checked = device ? Boolean(device.enabled) : true;
 
+    const owner = document.getElementById("device-owner");
+    if (owner) {
+        owner.textContent = `所属账号：${device ? (device.owner_username || "未绑定") : "--"}`;
+    }
+    const unbindBtn = document.getElementById("device-unbind-btn");
+    if (unbindBtn) {
+        const bound = Boolean(device && device.owner_id);
+        unbindBtn.hidden = !bound;
+        unbindBtn.disabled = !bound;
+    }
+
     if (!device) {
         meta.innerHTML = "";
         return;
@@ -616,6 +669,7 @@ function renderDeviceProfile(device) {
 
     meta.innerHTML = `
         <div class="meta-cell"><span>设备 ID</span><strong>${device.device_id}</strong></div>
+        <div class="meta-cell"><span>所属账号</span><strong>${device.owner_username || "未绑定"}</strong></div>
         <div class="meta-cell"><span>最后上报</span><strong>${device.last_upload_time || "--"}</strong></div>
         <div class="meta-cell"><span>累计样本</span><strong>${device.sample_count ?? 0}</strong></div>
         <div class="meta-cell"><span>档案更新</span><strong>${device.updated_at || "--"}</strong></div>
@@ -623,7 +677,12 @@ function renderDeviceProfile(device) {
 }
 
 export async function updateThreshold() {
+    if (!state.selectedDeviceId) {
+        showToast("请先绑定并选择设备", "error");
+        return;
+    }
     const payload = {
+        device_id: state.selectedDeviceId,
         soil_humidity_min: Number.parseFloat(document.getElementById("soil-min").value),
         soil_humidity_max: Number.parseFloat(document.getElementById("soil-max").value),
         env_temp_min: Number.parseFloat(document.getElementById("temp-min").value),
@@ -638,7 +697,7 @@ export async function updateThreshold() {
         pump_cooldown_seconds: Number.parseInt(document.getElementById("pump-cooldown").value, 10),
     };
 
-    if (Object.values(payload).some((value) => !Number.isFinite(value))) {
+    if (Object.entries(payload).some(([key, value]) => key !== "device_id" && !Number.isFinite(value))) {
         showToast("请完整填写所有阈值（数字）", "error");
         return;
     }
@@ -750,6 +809,7 @@ export function restartProgress() {
 
 function renderEmptyDashboard() {
     state.device = null;
+    updateBindPanel();
     setConnectionState("device_offline");
 
     const setText = (id, text) => {

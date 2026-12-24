@@ -44,6 +44,7 @@ import { refreshReport, setupReport } from "./report.js";
 import { initConfigTabs } from "./config-page.js";
 import { disposeBoxScene, initBoxPage, resizeBoxScene } from "./box.js";
 import {
+    bindDevice,
     buildMetricCards,
     loadDevices,
     refreshDashboard,
@@ -51,6 +52,7 @@ import {
     restartProgress,
     scheduleAutoRefresh,
     sendCommand,
+    unbindDevice,
     updateDeviceProfile,
     updateThreshold,
 } from "./dashboard.js";
@@ -193,7 +195,6 @@ async function navigateTo(url, { push = true } = {}) {
     bindContentEvents();
     initPageModules();
 
-    if (!state.selectedDeviceId) return;
     await refreshDashboard();
     if (state.page === "report") await refreshReport();
 }
@@ -285,6 +286,15 @@ function bindContentEvents() {
     on("export-history", "click", exportHistoryCsv);
     on("save-threshold", "click", updateThreshold);
     on("save-device", "click", updateDeviceProfile);
+    on("bind-device-btn", "click", async () => {
+        const input = document.getElementById("bind-device-id");
+        if (await bindDevice(input?.value || "")) input.value = "";
+    });
+    on("device-bind-btn", "click", async () => {
+        const input = document.getElementById("device-bind-id");
+        if (await bindDevice(input?.value || "")) input.value = "";
+    });
+    on("device-unbind-btn", "click", unbindDevice);
 
     document.querySelectorAll("#mode-switch .chip").forEach((chip) => {
         chip.addEventListener("click", () => sendCommand("set_mode", { mode: chip.dataset.mode }));
